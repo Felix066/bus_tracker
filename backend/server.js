@@ -2906,15 +2906,37 @@ app.post('/api/institutions/verify-pin', resolveCodeLimiter, async (req, res) =>
     const cleanPin = validation.pin;
     const lookupHash = hashInstitutionalPinLookup(cleanPin);
 
-    const { data: pinRecord, error: pinErr } = await supabase
+    let { data: pinRecord, error: pinErr } = await supabase
       .from('institution_pins')
-      .select('id, institution_id, pin_bcrypt_hash, status')
+      .select('id, institution_id, pin_bcrypt_hash, status, updated_by')
       .eq('pin_lookup_hash', lookupHash)
       .maybeSingle();
 
     if (pinErr) {
       console.error('[verify-pin] DB Error:', pinErr);
       return res.status(503).json({ ok: false, error: 'Database service unavailable. Ensure migrations are applied.' });
+    }
+
+    // Compatibility fallback for SQL-seeded 'system_bootstrap' PINs when custom INSTITUTION_CODE_HMAC_KEY is active
+    let matchedViaBootstrapFallback = false;
+    if (!pinRecord) {
+      const bootstrapHash = crypto
+        .createHmac('sha256', 'wimb_secret_hmac_sha256_key_2026_default')
+        .update(cleanPin)
+        .digest('hex');
+      if (bootstrapHash !== lookupHash) {
+        const { data: seedRecord, error: seedErr } = await supabase
+          .from('institution_pins')
+          .select('id, institution_id, pin_bcrypt_hash, status, updated_by')
+          .eq('pin_lookup_hash', bootstrapHash)
+          .eq('updated_by', 'system_bootstrap')
+          .eq('status', 'active')
+          .maybeSingle();
+        if (!seedErr && seedRecord) {
+          pinRecord = seedRecord;
+          matchedViaBootstrapFallback = true;
+        }
+      }
     }
 
     if (!pinRecord || pinRecord.status !== 'active') {
@@ -2924,6 +2946,13 @@ app.post('/api/institutions/verify-pin', resolveCodeLimiter, async (req, res) =>
     const validBcrypt = await bcrypt.compare(cleanPin, pinRecord.pin_bcrypt_hash);
     if (!validBcrypt) {
       return res.status(401).json({ ok: false, error: 'Invalid or inactive Institutional PIN.' });
+    }
+
+    if (matchedViaBootstrapFallback) {
+      await supabase
+        .from('institution_pins')
+        .update({ pin_lookup_hash: lookupHash, updated_by: 'system_rekeyed', updated_at: new Date().toISOString() })
+        .eq('id', pinRecord.id);
     }
 
     if (institution_id && typeof institution_id === 'string' && pinRecord.institution_id !== institution_id) {

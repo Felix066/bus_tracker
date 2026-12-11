@@ -378,6 +378,21 @@ function requestJson(serverUrl, method, urlPath, body = null, headers = {}) {
       assert.strictEqual(rAlpha.status, 400);
     });
 
+    await runTest('PIN.5: SQL-seeded system_bootstrap PIN (84729103) auto-rekeys and verifies under custom HMAC key', async () => {
+      db.institution_pins.push({
+        id: crypto.randomUUID(),
+        institution_id: INST_A_ID,
+        pin_lookup_hash: '7c0ed599cb9d0452f9e0315daf000fced7a526a89a10cbdce7a7df17cbfc836d',
+        pin_bcrypt_hash: '$2b$10$fedJB.xmlymNbmFO4Bcv0e8dvHCQpiYUcsWrKdLDF3uyC.bwva.pG',
+        status: 'active',
+        updated_by: 'system_bootstrap'
+      });
+      const rSeed = await requestJson(serverUrl, 'POST', '/api/institutions/verify-pin', { pin: '84729103' });
+      assert.strictEqual(rSeed.status, 200);
+      assert.strictEqual(rSeed.json.institution.id, INST_A_ID);
+      assert.strictEqual(db.institution_pins[0].updated_by, 'system_rekeyed');
+    });
+
     await runTest('PIN.2: Sets unique 8-digit & 10-digit PINs and rejects duplicate PIN across institutions (409)', async () => {
       const auth = { Authorization: `Bearer ${superToken}` };
       const rSetA = await requestJson(serverUrl, 'POST', `/api/platform/institutions/${INST_A_ID}/pin`, { pin: '88442211' }, auth);
