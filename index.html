@@ -13,7 +13,7 @@
     crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css"
     crossorigin="anonymous" referrerpolicy="no-referrer">
-  <script src="js/icons.js?v=12"></script>
+  <script src="js/icons.js?v=15"></script>
   <link rel="stylesheet" href="css/global.css">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#0f172a">
@@ -294,9 +294,10 @@
     /* PWA Install Button */
     .install-pwa-btn {
       position: fixed;
-      bottom: 24px;
-      left: 50%;
-      transform: translateX(-50%);
+      bottom: 20px;
+      right: 20px;
+      left: auto;
+      transform: none;
       background: #0f172a;
       color: white;
       padding: 12px 24px;
@@ -328,15 +329,15 @@
       50%,
       80%,
       100% {
-        transform: translateX(-50%) translateY(0);
+        transform: translateY(0);
       }
 
       40% {
-        transform: translateX(-50%) translateY(-10px);
+        transform: translateY(-8px);
       }
 
       60% {
-        transform: translateX(-50%) translateY(-5px);
+        transform: translateY(-4px);
       }
     }
 
