@@ -473,7 +473,7 @@
       <form id="pin-verify-form" onsubmit="handleVerifyInstPin(event)" style="display: none;">
         <div style="margin-bottom: 16px;">
           <input type="password" id="institution-pin-input" placeholder="Enter 8–10 Digit Institutional PIN"
-            inputmode="numeric" pattern="\d{8,10}" maxlength="10" required autocomplete="off"
+            inputmode="numeric" maxlength="10" required autocomplete="off" title="Enter 8 to 10 digits (0-9) only"
             style="width: 100%; box-sizing: border-box; padding: 14px 16px; border-radius: 14px; border: 1.5px solid #cbd5e1; font-size: 16px; font-weight: 700; text-align: center; letter-spacing: 3px; outline: none; transition: border-color 0.2s; font-family: inherit;"
             onfocus="this.style.borderColor='#4f46e5'" onblur="this.style.borderColor='#cbd5e1'">
         </div>
@@ -848,7 +848,7 @@
 
       const pin = input.value.trim();
       if (!/^\d{8,10}$/.test(pin)) {
-        errBox.textContent = 'Institutional PIN must be 8 to 10 digits.';
+        errBox.textContent = 'Institutional PIN must be 8 to 10 digits (numbers only). Use the Institution Code tab if entering a WIMB-... code.';
         errBox.style.display = 'block';
         return;
       }
