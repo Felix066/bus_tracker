@@ -13,7 +13,7 @@
   }
 
   // Define which keys to encrypt
-  const encryptKeys = ['driverSession', 'userSession', 'adminSession'];
+  const encryptKeys = ['driverSession', 'userSession', 'adminSession', 'wimb_admin_session'];
 
   Storage.prototype.setItem = function(key, value) {
     if (encryptKeys.includes(key)) {

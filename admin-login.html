@@ -68,38 +68,72 @@
           <span class="admin-badge"><i class="fas fa-shield-halved"></i> Administrator Portal</span>
         </div>
         <h2 style="font-size: 42px; font-weight: 800; margin-bottom: 8px; letter-spacing: -1px; margin-top: 0;">Admin Sign In</h2>
-        <p style="color: #6B7280; font-size: 16px; margin-bottom: 40px;">Enter your administrative credentials to access fleet management.</p>
+        <p id="admin-subtitle" style="color: #6B7280; font-size: 16px; margin-bottom: 24px;">Verify your 8–10 digit institutional PIN to continue to Admin Sign In.</p>
 
         <div id="error-banner" class="error-banner hidden"></div>
 
-        <form id="admin-login-form">
-          <div class="form-group">
-            <label for="admin-username">Admin Username</label>
-            <div class="input-wrapper">
-              <i class="far fa-user"></i>
-              <input type="text" id="admin-username" placeholder="Enter admin username" autocomplete="username" required>
+        <!-- STEP 1: INSTITUTIONAL PIN VERIFICATION -->
+        <div id="admin-pin-step">
+          <form id="admin-inst-pin-form">
+            <div class="form-group">
+              <label for="admin-inst-pin">Institutional PIN (8–10 Digits)</label>
+              <div class="input-wrapper" style="position: relative;">
+                <i class="fas fa-key"></i>
+                <input type="password" id="admin-inst-pin" inputmode="numeric" pattern="\d{8,10}" maxlength="10" placeholder="Enter 8–10 digit institutional PIN" autocomplete="off" required>
+                <i class="fas fa-eye toggle-password" style="position: absolute; left: auto; right: 16px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #9CA3AF; z-index: 10; pointer-events: auto;" onclick="togglePasswordVisibility('admin-inst-pin', this)"></i>
+              </div>
             </div>
-          </div>
-          <div class="form-group">
-            <label for="admin-password">Password</label>
-            <div class="input-wrapper" style="position: relative;">
-              <i class="fas fa-lock"></i>
-              <input type="password" id="admin-password" placeholder="••••••••" autocomplete="current-password" required>
-              <i class="fas fa-eye toggle-password" style="position: absolute; left: auto; right: 16px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #9CA3AF; z-index: 10; pointer-events: auto;" onclick="togglePasswordVisibility('admin-password', this)"></i>
+            <button type="submit" id="admin-verify-pin-btn" class="btn-primary br-14" style="background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 100%);">
+              Verify Institutional PIN <i class="fas fa-arrow-right" style="font-size: 14px; margin-left: 4px;"></i>
+            </button>
+          </form>
+        </div>
+
+        <!-- STEP 2: INSTITUTIONAL ADMIN CREDENTIALS -->
+        <div id="admin-auth-step" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 14px; padding: 12px 14px; margin-bottom: 22px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <i class="fas fa-building-columns" style="color: #4338ca;"></i>
+              <div>
+                <div id="admin-inst-name" style="font-size: 14px; font-weight: 800; color: #1e1b4b;">Institution</div>
+                <div id="admin-inst-code" style="font-size: 11px; font-weight: 600; color: #4f46e5;"></div>
+              </div>
+            </div>
+            <div style="display: flex; gap: 10px;">
+              <button type="button" onclick="resetAdminInstitutionPin()" style="background: none; border: none; color: #4338ca; font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline;">Re-enter PIN</button>
+              <button type="button" onclick="switchAdminInstitution()" style="background: none; border: none; color: #64748b; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline;">Switch Institution</button>
             </div>
           </div>
 
-          <div style="margin-bottom: 24px; display: flex; align-items: flex-start; gap: 8px;">
-            <input type="checkbox" id="privacy-consent" required style="margin-top: 4px; accent-color: #4f46e5;">
-            <label for="privacy-consent" style="font-size: 13px; color: #4B5563; font-weight: 500; line-height: 1.4; text-transform: none; margin: 0;">
-              I agree to the <a href="privacy-policy.html" target="_blank" style="color: #4f46e5; text-decoration: underline;">Privacy Policy &amp; Data Security Terms</a>.
-            </label>
-          </div>
+          <form id="admin-login-form">
+            <div class="form-group">
+              <label for="admin-username">Admin Username</label>
+              <div class="input-wrapper">
+                <i class="far fa-user"></i>
+                <input type="text" id="admin-username" placeholder="Enter admin username" autocomplete="username" required>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="admin-password">Admin Password / PIN</label>
+              <div class="input-wrapper" style="position: relative;">
+                <i class="fas fa-lock"></i>
+                <input type="password" id="admin-password" placeholder="••••••••" autocomplete="current-password" required>
+                <i class="fas fa-eye toggle-password" style="position: absolute; left: auto; right: 16px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #9CA3AF; z-index: 10; pointer-events: auto;" onclick="togglePasswordVisibility('admin-password', this)"></i>
+              </div>
+            </div>
 
-          <button type="submit" class="btn-primary br-14" style="background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 100%);">
-            Sign In to Console <i class="fas fa-arrow-right" style="font-size: 14px; margin-left: 4px;"></i>
-          </button>
-        </form>
+            <div style="margin-bottom: 24px; display: flex; align-items: flex-start; gap: 8px;">
+              <input type="checkbox" id="privacy-consent" required style="margin-top: 4px; accent-color: #4f46e5;">
+              <label for="privacy-consent" style="font-size: 13px; color: #4B5563; font-weight: 500; line-height: 1.4; text-transform: none; margin: 0;">
+                I agree to the <a href="privacy-policy.html" target="_blank" style="color: #4f46e5; text-decoration: underline;">Privacy Policy &amp; Data Security Terms</a>.
+              </label>
+            </div>
+
+            <button type="submit" class="btn-primary br-14" style="background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 100%);">
+              Sign In to Console <i class="fas fa-arrow-right" style="font-size: 14px; margin-left: 4px;"></i>
+            </button>
+          </form>
+        </div>
 
         <div style="text-align: center; margin-top: 24px;">
           <a href="#" onclick="openPermissionsModal(event)" style="font-size: 13px; color: #9CA3AF; text-decoration: underline; transition: color 0.2s;" onmouseover="this.style.color='#4B5563'" onmouseout="this.style.color='#9CA3AF'">Permissions &amp; Data Management</a>
@@ -133,16 +167,132 @@
       }
     }
 
+    let verifiedAdminInst = null;
+
+    function getVerifiedAdminInstitution() {
+      try {
+        const raw = localStorage.getItem('wimb_admin_institution');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.id && parsed.institutionToken && !isTokenExpired(parsed.institutionToken)) {
+            return parsed;
+          }
+        }
+        const sharedRaw = localStorage.getItem('wimb_institution');
+        if (sharedRaw) {
+          const shared = JSON.parse(sharedRaw);
+          if (shared && shared.id && shared.pinVerified && shared.institutionToken && !isTokenExpired(shared.institutionToken)) {
+            localStorage.setItem('wimb_admin_institution', JSON.stringify(shared));
+            return shared;
+          }
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function renderAdminLoginStep() {
+      const pinStep = document.getElementById('admin-pin-step');
+      const authStep = document.getElementById('admin-auth-step');
+      const subtitle = document.getElementById('admin-subtitle');
+      const instNameEl = document.getElementById('admin-inst-name');
+      const instCodeEl = document.getElementById('admin-inst-code');
+      const errBanner = document.getElementById('error-banner');
+      if (errBanner) errBanner.classList.add('hidden');
+
+      verifiedAdminInst = getVerifiedAdminInstitution();
+      if (verifiedAdminInst) {
+        if (pinStep) pinStep.style.display = 'none';
+        if (authStep) authStep.style.display = 'block';
+        if (subtitle) subtitle.textContent = 'Enter your administrative credentials to access fleet management.';
+        if (instNameEl) instNameEl.textContent = verifiedAdminInst.name;
+        if (instCodeEl) instCodeEl.textContent = verifiedAdminInst.code ? `Code: ${verifiedAdminInst.code}` : '';
+      } else {
+        if (pinStep) pinStep.style.display = 'block';
+        if (authStep) authStep.style.display = 'none';
+        if (subtitle) subtitle.textContent = 'Verify your 8–10 digit institutional PIN to continue to Admin Sign In.';
+      }
+    }
+
+    function resetAdminInstitutionPin() {
+      localStorage.removeItem('wimb_admin_institution');
+      renderAdminLoginStep();
+    }
+
+    function switchAdminInstitution() {
+      localStorage.removeItem('wimb_admin_institution');
+      localStorage.removeItem('wimb_institution');
+      sessionStorage.removeItem('current_institution');
+      renderAdminLoginStep();
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
-      // If admin already has an active session, forward to dashboard
-      const adminSession = (() => {
+      // Restore valid admin session across browser reopen without requesting PIN again
+      let adminSession = (() => {
         try { return JSON.parse(sessionStorage.getItem('adminSession')); } catch(e) { return null; }
       })();
-      if (adminSession && adminSession.token && !isTokenExpired(adminSession.token)) {
-        window.location.href = 'admin-dashboard.html';
+      if (!adminSession) {
+        const persisted = (() => {
+          try { return JSON.parse(localStorage.getItem('wimb_admin_session')); } catch(e) { return null; }
+        })();
+        if (persisted && persisted.token && persisted.role === 'admin' && !isTokenExpired(persisted.token)) {
+          adminSession = persisted;
+          sessionStorage.setItem('adminSession', JSON.stringify(persisted));
+        }
       }
+      if (adminSession && adminSession.token && adminSession.role === 'admin' && !isTokenExpired(adminSession.token)) {
+        window.location.href = 'admin-dashboard.html';
+        return;
+      }
+      renderAdminLoginStep();
     });
 
+    // Step 1: Institutional PIN verification
+    document.getElementById('admin-inst-pin-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const pinInput = document.getElementById('admin-inst-pin');
+      const btn = document.getElementById('admin-verify-pin-btn');
+      const errBanner = document.getElementById('error-banner');
+      const pin = (pinInput.value || '').trim();
+
+      errBanner.classList.add('hidden');
+      if (!/^\d{8,10}$/.test(pin)) {
+        errBanner.textContent = 'Institutional PIN must be between 8 and 10 digits.';
+        errBanner.classList.remove('hidden');
+        return;
+      }
+
+      const originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = 'Verifying PIN... <i class="fas fa-spinner fa-spin"></i>';
+
+      try {
+        const res = await fetch(`${BACKEND_URL}/api/institutions/verify-pin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Invalid Institutional PIN');
+        }
+        const safeInst = {
+          ...data.institution,
+          institutionToken: data.institutionToken,
+          pinVerified: true
+        };
+        localStorage.setItem('wimb_admin_institution', JSON.stringify(safeInst));
+        pinInput.value = '';
+        renderAdminLoginStep();
+      } catch (err) {
+        errBanner.textContent = err.message;
+        errBanner.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    };
+
+    // Step 2: Admin login
     document.getElementById('admin-login-form').onsubmit = async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
@@ -150,6 +300,13 @@
       const errBanner = document.getElementById('error-banner');
       
       errBanner.classList.add('hidden');
+      if (!verifiedAdminInst || !verifiedAdminInst.id) {
+        errBanner.textContent = 'Please verify your Institutional PIN first.';
+        errBanner.classList.remove('hidden');
+        renderAdminLoginStep();
+        return;
+      }
+
       btn.disabled = true;
       btn.innerHTML = 'Authenticating Admin... <i class="fas fa-spinner fa-spin"></i>';
 
@@ -160,7 +317,12 @@
         const res = await fetch(`${BACKEND_URL}/api/auth/login-admin`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password })
+          body: JSON.stringify({
+            username,
+            password,
+            institution_id: verifiedAdminInst.id,
+            institution_token: verifiedAdminInst.institutionToken
+          })
         });
 
         const data = await res.json();
@@ -171,9 +333,14 @@
         const session = {
           role: 'admin',
           username: data.username || username,
+          institution_id: data.institution_id || verifiedAdminInst.id,
+          institutionName: data.institution_name || verifiedAdminInst.name,
+          institutionCode: data.institution_code || verifiedAdminInst.code,
           token: data.token
         };
-        sessionStorage.setItem('adminSession', JSON.stringify(session));
+        const serialized = JSON.stringify(session);
+        sessionStorage.setItem('adminSession', serialized);
+        localStorage.setItem('wimb_admin_session', serialized);
 
         btn.innerHTML = 'Access Granted <i class="fas fa-check"></i>';
         window.location.href = 'admin-dashboard.html';

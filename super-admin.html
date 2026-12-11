@@ -690,6 +690,11 @@
           </div>
         </div>
 
+        <div style="margin-bottom: 16px;">
+          <label for="reg-inst-pin" style="display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px;">Initial Institutional PIN (8–10 Digits, optional — auto-generated if blank)</label>
+          <input type="text" id="reg-inst-pin" class="form-input" inputmode="numeric" pattern="\d{8,10}" maxlength="10" placeholder="e.g. 84729103 (leave blank to auto-generate)">
+        </div>
+
         <div style="margin-bottom: 22px; display: flex; align-items: center; gap: 10px;">
           <input type="checkbox" id="reg-allow-rotation" style="width: 18px; height: 18px; accent-color: #4f46e5;">
           <label for="reg-allow-rotation" style="font-size: 13px; font-weight: 600; color: #334155; margin: 0; cursor: pointer;">
@@ -736,6 +741,55 @@
         <button type="button" class="btn-primary" style="width: 100%; height: 46px; justify-content: center;" onclick="closeRevealModal()">
           I Have Securely Copied This Code
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SUPER ADMIN INSTITUTION PIN & STAFF CREDENTIALS MODAL -->
+  <div id="pin-staff-modal" class="modal-overlay">
+    <div class="modal-box" style="max-width: 540px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+        <h3 class="modal-title" style="margin: 0;"><i class="fas fa-key" style="color: #4f46e5;"></i> <span id="pin-modal-inst-name">Institution PIN &amp; Staff</span></h3>
+        <button type="button" class="btn-logout" onclick="closePinStaffModal()">Close</button>
+      </div>
+      <input type="hidden" id="pin-modal-inst-id">
+
+      <!-- 1. Institutional PIN Section -->
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; margin-bottom: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <strong style="font-size: 14px; color: #0f172a;">Institutional PIN (8–10 Digits)</strong>
+          <span id="sa-inst-pin-status" style="font-size: 12px; font-weight: 700; color: #15803d;">Checking...</span>
+        </div>
+        <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+          <input type="text" id="sa-inst-pin-input" class="form-input" inputmode="numeric" maxlength="10" placeholder="Enter 8–10 digit PIN">
+          <button type="button" class="btn-primary" onclick="saSaveInstPin()" style="white-space: nowrap;">Set PIN</button>
+          <button type="button" class="btn-logout" onclick="saResetInstPin()" style="white-space: nowrap;">Reset Random</button>
+        </div>
+      </div>
+
+      <!-- 2. Institutional Admin Credential Section -->
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; margin-bottom: 16px;">
+        <strong style="font-size: 14px; color: #312e81; display: block; margin-bottom: 8px;">Manage Institutional Admin</strong>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+          <input type="text" id="sa-admin-user" class="form-input" placeholder="Admin username">
+          <input type="password" id="sa-admin-pass" class="form-input" placeholder="Password / PIN (min 6)">
+        </div>
+        <button type="button" class="btn-primary" onclick="saSaveAdminCred()" style="width: 100%; justify-content: center;">Save Admin Credential</button>
+        <div id="sa-admins-list" style="margin-top: 8px; font-size: 12px; color: #64748b;"></div>
+      </div>
+
+      <!-- 3. Driver Credential Section -->
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px;">
+        <strong style="font-size: 14px; color: #0f172a; display: block; margin-bottom: 8px;">Manage Institution Driver</strong>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+          <input type="text" id="sa-driver-user" class="form-input" placeholder="Driver username">
+          <input type="password" id="sa-driver-pass" class="form-input" placeholder="Password / PIN (min 6)">
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <input type="text" id="sa-driver-bus" class="form-input" placeholder="Bus ID (optional)">
+          <button type="button" class="btn-primary" onclick="saSaveDriverCred()" style="white-space: nowrap;">Save Driver</button>
+        </div>
+        <div id="sa-drivers-list" style="margin-top: 8px; font-size: 12px; color: #64748b;"></div>
       </div>
     </div>
   </div>
@@ -1043,6 +1097,9 @@
             </td>
             <td style="text-align: right;">
               <div class="action-btn-group" style="justify-content: flex-end;">
+                <button class="btn-action-icon" title="Manage Institutional PIN &amp; Staff" onclick="openPinStaffModal('${inst.id}', '${escapeHtml(inst.institution_name)}')">
+                  <i class="fas fa-shield-halved"></i>
+                </button>
                 <button class="btn-action-icon" title="Rotate Access Code" onclick="rotateCode('${inst.id}', '${escapeHtml(inst.institution_name)}')">
                   <i class="fas fa-arrows-rotate"></i>
                 </button>
@@ -1093,6 +1150,7 @@
         institution_name: document.getElementById('reg-name').value.trim(),
         institution_code: document.getElementById('reg-code').value.trim().toUpperCase(),
         institution_type: document.getElementById('reg-type').value,
+        institutional_pin: document.getElementById('reg-inst-pin').value.trim() || undefined,
         district: document.getElementById('reg-district').value.trim(),
         state: document.getElementById('reg-state').value.trim(),
         contact_person: document.getElementById('reg-contact-person').value.trim(),
@@ -1118,8 +1176,8 @@
           closeRegisterModal();
           await loadInstitutions();
           await loadDashboardStats();
-          // Reveal the access code once
-          showRevealModal(data.institution.institution_name, data.accessCode);
+          // Reveal the access code and generated institutional PIN once
+          showRevealModal(data.institution.institution_name, `${data.accessCode}\nInstitutional PIN: ${data.institutionalPin || 'Configured'}`);
         }
       } catch (err) {
         alert('Network error while registering institution.');
@@ -1262,6 +1320,122 @@
       } catch (e) {
         tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #ef4444; padding: 32px;">Failed to load audit logs.</td></tr>';
       }
+    }
+
+    // Super Admin Institutional PIN & Staff Credentials Modal Handlers
+    async function openPinStaffModal(instId, instName) {
+      document.getElementById('pin-modal-inst-id').value = instId;
+      document.getElementById('pin-modal-inst-name').textContent = instName || 'Institution';
+      document.getElementById('sa-inst-pin-input').value = '';
+      document.getElementById('sa-admin-pass').value = '';
+      document.getElementById('sa-driver-pass').value = '';
+      document.getElementById('pin-staff-modal').style.display = 'flex';
+      await refreshPinStaffModalData(instId);
+    }
+
+    function closePinStaffModal() {
+      document.getElementById('pin-staff-modal').style.display = 'none';
+    }
+
+    async function refreshPinStaffModalData(instId) {
+      const pinStatusEl = document.getElementById('sa-inst-pin-status');
+      const adminsListEl = document.getElementById('sa-admins-list');
+      const driversListEl = document.getElementById('sa-drivers-list');
+      try {
+        const [pinRes, staffRes] = await Promise.all([
+          fetch(`/api/platform/institutions/${instId}/pin-status`, { headers: { 'Authorization': 'Bearer ' + token } }),
+          fetch(`/api/platform/institutions/${instId}/staff`, { headers: { 'Authorization': 'Bearer ' + token } })
+        ]);
+        if (pinRes.ok) {
+          const p = await pinRes.json();
+          pinStatusEl.textContent = p.configured ? 'Configured (Active)' : 'Not Set';
+          pinStatusEl.style.color = p.configured ? '#15803d' : '#b45309';
+        }
+        if (staffRes.ok) {
+          const s = await staffRes.json();
+          const admins = (s.admins || []).map(a => a.username);
+          const drivers = (s.drivers || []).map(d => d.assigned_bus ? `${d.username} (${d.assigned_bus})` : d.username);
+          adminsListEl.textContent = admins.length ? `Admins: ${admins.join(', ')}` : 'No institutional admins yet.';
+          driversListEl.textContent = drivers.length ? `Drivers: ${drivers.join(', ')}` : 'No drivers yet.';
+        }
+      } catch (e) {
+        console.warn('Error loading PIN/staff details:', e);
+      }
+    }
+
+    async function saSaveInstPin() {
+      const instId = document.getElementById('pin-modal-inst-id').value;
+      const pin = document.getElementById('sa-inst-pin-input').value.trim();
+      if (!/^\d{8,10}$/.test(pin)) return alert('Institutional PIN must be 8 to 10 numeric digits.');
+      try {
+        const res = await fetch(`/api/platform/institutions/${instId}/pin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ pin })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) return alert(data.error || 'Failed to update PIN.');
+        document.getElementById('sa-inst-pin-input').value = '';
+        await refreshPinStaffModalData(instId);
+        await loadInstitutions();
+        alert('Institutional PIN updated.');
+      } catch (e) { alert('Network error.'); }
+    }
+
+    async function saResetInstPin() {
+      const instId = document.getElementById('pin-modal-inst-id').value;
+      if (!confirm('Reset Institutional PIN to a newly generated random 8-digit PIN?')) return;
+      try {
+        const res = await fetch(`/api/platform/institutions/${instId}/pin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ reset: true })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) return alert(data.error || 'Failed to reset PIN.');
+        await refreshPinStaffModalData(instId);
+        await loadInstitutions();
+        alert(`NEW INSTITUTIONAL PIN:\n\n${data.generatedPin}\n\nShare this 8-digit PIN securely with the institution.`);
+      } catch (e) { alert('Network error.'); }
+    }
+
+    async function saSaveAdminCred() {
+      const instId = document.getElementById('pin-modal-inst-id').value;
+      const username = document.getElementById('sa-admin-user').value.trim();
+      const password = document.getElementById('sa-admin-pass').value;
+      if (!username || password.length < 6) return alert('Admin username and password/PIN (min 6 chars) required.');
+      try {
+        const res = await fetch(`/api/platform/institutions/${instId}/admins`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) return alert(data.error || 'Failed to save admin.');
+        document.getElementById('sa-admin-pass').value = '';
+        await refreshPinStaffModalData(instId);
+        alert(data.message || 'Admin credential saved.');
+      } catch (e) { alert('Network error.'); }
+    }
+
+    async function saSaveDriverCred() {
+      const instId = document.getElementById('pin-modal-inst-id').value;
+      const username = document.getElementById('sa-driver-user').value.trim();
+      const password = document.getElementById('sa-driver-pass').value;
+      const assigned_bus = document.getElementById('sa-driver-bus').value.trim();
+      if (!username || password.length < 6) return alert('Driver username and password/PIN (min 6 chars) required.');
+      try {
+        const res = await fetch(`/api/platform/institutions/${instId}/drivers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ username, password, assigned_bus: assigned_bus || undefined })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) return alert(data.error || 'Failed to save driver.');
+        document.getElementById('sa-driver-pass').value = '';
+        await refreshPinStaffModalData(instId);
+        alert(data.message || 'Driver credential saved.');
+      } catch (e) { alert('Network error.'); }
     }
 
     function escapeHtml(text) {

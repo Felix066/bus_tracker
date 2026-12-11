@@ -131,7 +131,8 @@ BEGIN
     IF EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'sos_alerts') THEN
         ALTER TABLE public.sos_alerts ENABLE ROW LEVEL SECURITY;
 
-        DROP POLICY IF EXISTS sos_alerts_tenant_access ON public.sos_alerts
+        DROP POLICY IF EXISTS sos_alerts_tenant_access ON public.sos_alerts;
+        CREATE POLICY sos_alerts_tenant_access ON public.sos_alerts
             FOR ALL
             USING (
                 public.jwt_is_super_admin() OR 

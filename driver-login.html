@@ -53,36 +53,68 @@
           <span style="font-size: 12px; font-weight: 800; background: linear-gradient(135deg, var(--accent-blue-light), var(--accent-blue-dark)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; text-transform: uppercase; letter-spacing: 1.5px; display: inline-block; margin-top: 8px;">Driver Portal</span>
         </div>
         <h2 style="font-size: 42px; font-weight: 800; margin-bottom: 8px; letter-spacing: -1px; margin-top: 0;">Driver Sign In</h2>
-        <p style="color: #6B7280; font-size: 16px; margin-bottom: 40px;">Sign in with your driver credentials to begin your shift.</p>
+        <p id="driver-subtitle" style="color: #6B7280; font-size: 16px; margin-bottom: 24px;">Verify your 8–10 digit institutional PIN to continue to Driver Sign In.</p>
 
         <div id="error-banner" class="error-banner hidden"></div>
 
-        <form id="login-form">
-          <div class="form-group">
-            <label>Username</label>
-            <div class="input-wrapper">
-              <i class="far fa-user"></i>
-              <input type="text" id="username" placeholder="Enter username" autocomplete="off" required>
+        <!-- STEP 1: INSTITUTIONAL PIN VERIFICATION -->
+        <div id="driver-pin-step">
+          <form id="driver-inst-pin-form">
+            <div class="form-group">
+              <label for="driver-inst-pin">Institutional PIN (8–10 Digits)</label>
+              <div class="input-wrapper" style="position: relative;">
+                <i class="fas fa-key"></i>
+                <input type="password" id="driver-inst-pin" inputmode="numeric" pattern="\d{8,10}" maxlength="10" placeholder="Enter 8–10 digit institutional PIN" autocomplete="off" required>
+                <i class="fas fa-eye toggle-password" style="position: absolute; left: auto; right: 16px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #9CA3AF; z-index: 10; pointer-events: auto;" onclick="togglePasswordVisibility('driver-inst-pin', this)"></i>
+              </div>
             </div>
-          </div>
-          <div class="form-group">
-            <label>Password</label>
-            <div class="input-wrapper" style="position: relative;">
-              <i class="fas fa-lock"></i>
-              <input type="password" id="password" placeholder="••••••••" autocomplete="off" required>
-              <i class="fas fa-eye toggle-password" style="position: absolute; left: auto; right: 16px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #9CA3AF; z-index: 10; pointer-events: auto;" onclick="togglePasswordVisibility('password', this)"></i>
+            <button type="submit" id="driver-verify-pin-btn" class="btn-primary br-14">Verify Institutional PIN <i class="fas fa-arrow-right" style="font-size: 14px; margin-left: 4px;"></i></button>
+          </form>
+        </div>
+
+        <!-- STEP 2: DRIVER CREDENTIALS (SHOWN ONLY AFTER INSTITUTION VERIFICATION) -->
+        <div id="driver-auth-step" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 14px; padding: 12px 14px; margin-bottom: 22px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <i class="fas fa-school" style="color: #1d4ed8;"></i>
+              <div>
+                <div id="driver-inst-name" style="font-size: 14px; font-weight: 800; color: #1e3a8a;">Institution</div>
+                <div id="driver-inst-code" style="font-size: 11px; font-weight: 600; color: #3b82f6;"></div>
+              </div>
+            </div>
+            <div style="display: flex; gap: 10px;">
+              <button type="button" onclick="resetDriverInstitutionPin()" style="background: none; border: none; color: #1d4ed8; font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline;">Re-enter PIN</button>
+              <button type="button" onclick="switchDriverInstitution()" style="background: none; border: none; color: #475569; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline;">Switch Institution</button>
             </div>
           </div>
 
-          <div style="margin-bottom: 24px; display: flex; align-items: flex-start; gap: 8px;">
-            <input type="checkbox" id="privacy-consent" required style="margin-top: 4px; accent-color: var(--accent-blue-dark);">
-            <label for="privacy-consent" style="font-size: 13px; color: #4B5563; font-weight: 500; line-height: 1.4; text-transform: none; margin: 0;">
-              I agree to the <a href="privacy-policy.html" target="_blank" style="color: var(--accent-blue-dark); text-decoration: underline;">Privacy Policy & Data Security Terms</a>.
-            </label>
-          </div>
+          <form id="login-form">
+            <div class="form-group">
+              <label>Driver Username</label>
+              <div class="input-wrapper">
+                <i class="far fa-user"></i>
+                <input type="text" id="username" placeholder="Enter driver username" autocomplete="off" required>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Driver Password / PIN</label>
+              <div class="input-wrapper" style="position: relative;">
+                <i class="fas fa-lock"></i>
+                <input type="password" id="password" placeholder="••••••••" autocomplete="off" required>
+                <i class="fas fa-eye toggle-password" style="position: absolute; left: auto; right: 16px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #9CA3AF; z-index: 10; pointer-events: auto;" onclick="togglePasswordVisibility('password', this)"></i>
+              </div>
+            </div>
 
-          <button type="submit" class="btn-primary br-14">Sign In <i class="fas fa-arrow-right" style="font-size: 14px; margin-left: 4px;"></i></button>
-        </form>
+            <div style="margin-bottom: 24px; display: flex; align-items: flex-start; gap: 8px;">
+              <input type="checkbox" id="privacy-consent" required style="margin-top: 4px; accent-color: var(--accent-blue-dark);">
+              <label for="privacy-consent" style="font-size: 13px; color: #4B5563; font-weight: 500; line-height: 1.4; text-transform: none; margin: 0;">
+                I agree to the <a href="privacy-policy.html" target="_blank" style="color: var(--accent-blue-dark); text-decoration: underline;">Privacy Policy &amp; Data Security Terms</a>.
+              </label>
+            </div>
+
+            <button type="submit" class="btn-primary br-14">Sign In <i class="fas fa-arrow-right" style="font-size: 14px; margin-left: 4px;"></i></button>
+          </form>
+        </div>
 
 
         
@@ -98,6 +130,8 @@
   <script src="js/supabase-client.js?v=5"></script>
   <script src="js/driver-auth.js?v=5"></script>
   <script>
+    let verifiedDriverInst = null;
+
     // Helper to check token expiry
     function isTokenExpired(token) {
       try {
@@ -108,8 +142,65 @@
       }
     }
 
+    function getVerifiedDriverInstitution() {
+      try {
+        const raw = localStorage.getItem('wimb_driver_institution');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.id && parsed.institutionToken && !isTokenExpired(parsed.institutionToken)) {
+            return parsed;
+          }
+        }
+        // Fallback: if institution was PIN-verified on landing page
+        const sharedRaw = localStorage.getItem('wimb_institution');
+        if (sharedRaw) {
+          const shared = JSON.parse(sharedRaw);
+          if (shared && shared.id && shared.pinVerified && shared.institutionToken && !isTokenExpired(shared.institutionToken)) {
+            localStorage.setItem('wimb_driver_institution', JSON.stringify(shared));
+            return shared;
+          }
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function renderDriverLoginStep() {
+      const pinStep = document.getElementById('driver-pin-step');
+      const authStep = document.getElementById('driver-auth-step');
+      const subtitle = document.getElementById('driver-subtitle');
+      const instNameEl = document.getElementById('driver-inst-name');
+      const instCodeEl = document.getElementById('driver-inst-code');
+      const errBanner = document.getElementById('error-banner');
+      if (errBanner) errBanner.classList.add('hidden');
+
+      verifiedDriverInst = getVerifiedDriverInstitution();
+      if (verifiedDriverInst) {
+        if (pinStep) pinStep.style.display = 'none';
+        if (authStep) authStep.style.display = 'block';
+        if (subtitle) subtitle.textContent = 'Sign in with your driver credentials to begin your shift.';
+        if (instNameEl) instNameEl.textContent = verifiedDriverInst.name;
+        if (instCodeEl) instCodeEl.textContent = verifiedDriverInst.code ? `Code: ${verifiedDriverInst.code}` : '';
+      } else {
+        if (pinStep) pinStep.style.display = 'block';
+        if (authStep) authStep.style.display = 'none';
+        if (subtitle) subtitle.textContent = 'Enter your 8–10 digit institutional PIN to continue to Driver Sign In.';
+      }
+    }
+
+    function resetDriverInstitutionPin() {
+      localStorage.removeItem('wimb_driver_institution');
+      renderDriverLoginStep();
+    }
+
+    function switchDriverInstitution() {
+      localStorage.removeItem('wimb_driver_institution');
+      localStorage.removeItem('wimb_institution');
+      sessionStorage.removeItem('current_institution');
+      renderDriverLoginStep();
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
-      // Check Driver session
+      // Check Driver session (restores automatically without re-entering PIN)
       const driverSession = (() => {
         try { return JSON.parse(localStorage.getItem('driverSession')); } catch(e) { return null; }
       })();
@@ -117,12 +208,59 @@
         window.location.href = 'driver-dashboard.html';
         return;
       }
+      renderDriverLoginStep();
     });
+
+    // Step 1: Verify Institutional PIN
+    document.getElementById('driver-inst-pin-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const pinInput = document.getElementById('driver-inst-pin');
+      const btn = document.getElementById('driver-verify-pin-btn');
+      const errBanner = document.getElementById('error-banner');
+      const pin = (pinInput.value || '').trim();
+
+      errBanner.classList.add('hidden');
+      if (!/^\d{8,10}$/.test(pin)) {
+        errBanner.textContent = 'Institutional PIN must be between 8 and 10 digits.';
+        errBanner.classList.remove('hidden');
+        return;
+      }
+
+      const originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = 'Verifying PIN... <i class="fas fa-spinner fa-spin"></i>';
+
+      try {
+        const res = await fetch(`${BACKEND_URL}/api/institutions/verify-pin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Invalid Institutional PIN');
+        }
+        const safeInst = {
+          ...data.institution,
+          institutionToken: data.institutionToken,
+          pinVerified: true
+        };
+        localStorage.setItem('wimb_driver_institution', JSON.stringify(safeInst));
+        pinInput.value = '';
+        renderDriverLoginStep();
+      } catch (err) {
+        errBanner.textContent = err.message;
+        errBanner.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    };
   </script>
   <script>
 
 
-    // Login Form Submission
+    // Step 2: Driver Login Form Submission
     document.getElementById('login-form').onsubmit = async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
@@ -130,13 +268,22 @@
       const errBanner = document.getElementById('error-banner');
       
       errBanner.classList.add('hidden');
+      if (!verifiedDriverInst || !verifiedDriverInst.id) {
+        errBanner.textContent = 'Please verify your Institutional PIN first.';
+        errBanner.classList.remove('hidden');
+        renderDriverLoginStep();
+        return;
+      }
+
       btn.disabled = true;
       btn.innerHTML = 'Verifying... <i class="fas fa-spinner fa-spin"></i>';
 
       try {
         await handleDriverLogin(
           document.getElementById('username').value,
-          document.getElementById('password').value
+          document.getElementById('password').value,
+          verifiedDriverInst.id,
+          verifiedDriverInst.institutionToken
         );
         btn.innerHTML = originalText;
         btn.disabled = false;

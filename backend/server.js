@@ -14,9 +14,9 @@ const { OAuth2Client } = require('google-auth-library');
 // ============================================================================
 // ETA OPTIMIZATION MODULES
 // ============================================================================
-const ViewerService    = require('./src/presence/ViewerService');
+const ViewerService = require('./src/presence/ViewerService');
 const ETAPollerManager = require('./src/eta/ETAPollerManager');
-const ETACache         = require('./src/eta/ETACache');
+const ETACache = require('./src/eta/ETACache');
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || '47792284104-7dncvdit6ilh47snjfm8anekv3jvavko.apps.googleusercontent.com');
 
@@ -129,8 +129,8 @@ if (!JWT_SECRET || JWT_SECRET === 'your-random-secret-key-min-32-characters-long
 
 // 3. Production Deployment Security Hardening (CORS)
 const allowedOrigins = [
-  process.env.FRONTEND_URL, 
-  'http://localhost:5500', 
+  process.env.FRONTEND_URL,
+  'http://localhost:5500',
   'http://127.0.0.1:5500',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
@@ -141,7 +141,7 @@ const allowedOrigins = [
 ].filter(Boolean);
 
 app.use(cors({
-  origin: function(origin, callback) {
+  origin: function (origin, callback) {
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
@@ -212,15 +212,15 @@ const fs = require('fs');
 app.post('/google-callback.html', (req, res) => {
   try {
     const credential = req.body && (req.body.credential || req.body.id_token);
-    
+
     if (!credential) {
       console.error('[GoogleCallback] Missing credential in body:', req.body);
       return res.redirect('/student-login.html?error=NoCredential');
     }
-    
+
     const filePath = path.join(__dirname, '../google-callback.html');
     let html = fs.readFileSync(filePath, 'utf8');
-    
+
     // Inject the script to trigger the callback manually since GIS won't do it for a server-side POST
     const injection = `<script>
       if (typeof window.handleGoogleCallback === 'function') {
@@ -229,7 +229,7 @@ app.post('/google-callback.html', (req, res) => {
         console.error('handleGoogleCallback not found');
       }
     </script>`;
-    
+
     html = html.replace('</body>', injection + '\n</body>');
     res.send(html);
   } catch (err) {
@@ -247,7 +247,7 @@ app.use(express.static(path.join(__dirname, '../')));
 // Usage: /tiles/:z/:x/:y  =>  proxies https://tile.openstreetmap.org/{z}/{x}/{y}.png
 // ============================================================================
 const https = require('https');
-const http = require('http'); 
+const http = require('http');
 
 app.get('/tiles/:z/:x/:y', (req, res) => {
   const { z, x, y } = req.params;
@@ -332,6 +332,7 @@ app.get('/api/admin/authorized-users', requireRole(['admin']), async (req, res) 
     const { data, error } = await supabase
       .from('authorized_users')
       .select('*')
+      .eq('institution_id', req.user.institution_id)
       .order('created_at', { ascending: false });
     if (error) throw error;
     res.json({ success: true, users: data });
@@ -349,10 +350,10 @@ app.post('/api/admin/authorized-users', requireRole(['admin']), async (req, res)
 
     const { data, error } = await supabase
       .from('authorized_users')
-      .insert({ email, added_by: req.user.username })
+      .insert({ email, added_by: req.user.username, institution_id: req.user.institution_id })
       .select()
       .single();
-      
+
     if (error) {
       if (error.code === '23505') { // Unique violation
         return res.status(400).json({ error: 'Email is already authorized' });
@@ -372,7 +373,8 @@ app.delete('/api/admin/authorized-users/:id', requireRole(['admin']), async (req
     const { error } = await supabase
       .from('authorized_users')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .eq('institution_id', req.user.institution_id);
     if (error) throw error;
     res.json({ success: true });
   } catch (error) {
@@ -407,6 +409,146 @@ function hashAccessCode(code) {
   if (!code || typeof code !== 'string') return null;
   const normalized = code.trim().toUpperCase();
   return crypto.createHmac('sha256', INSTITUTION_CODE_HMAC_KEY).update(normalized).digest('hex');
+}
+
+/**
+ * Validates Institutional PIN requirements:
+ * Must be between 8 and 10 digits. Non-digit characters are rejected.
+ */
+function validateInstitutionalPin(pin) {
+  if (pin === null || pin === undefined) {
+    return { valid: false, message: 'Institutional PIN is required.' };
+  }
+  const cleanPin = String(pin).trim();
+  if (!/^\d+$/.test(cleanPin)) {
+    return { valid: false, message: 'Institutional PIN must contain digits only.' };
+  }
+  if (cleanPin.length < 8 || cleanPin.length > 10) {
+    return { valid: false, message: 'Institutional PIN must be between 8 and 10 digits long.' };
+  }
+  return { valid: true, pin: cleanPin };
+}
+
+/**
+ * Calculates deterministic HMAC-SHA-256 lookup hash of the Institutional PIN.
+ * This blind index allows O(1) database queries while enforcing database-level
+ * uniqueness without storing plaintext PINs.
+ */
+function hashInstitutionalPinLookup(pin) {
+  if (pin === null || pin === undefined) return null;
+  const cleanPin = String(pin).trim();
+  return crypto.createHmac('sha256', INSTITUTION_CODE_HMAC_KEY).update(cleanPin).digest('hex');
+}
+
+/**
+ * Generates password-grade bcrypt hash of the Institutional PIN.
+ */
+async function hashInstitutionalPinBcrypt(pin) {
+  const cleanPin = String(pin).trim();
+  return await bcrypt.hash(cleanPin, 10);
+}
+
+/**
+ * Signs an institution context token proving the user resolved a valid code or PIN.
+ */
+function signInstitutionContextToken(institutionId, pinVerified = false) {
+  return jwt.sign(
+    {
+      type: 'institution_context',
+      institution_id: institutionId,
+      pin_verified: Boolean(pinVerified)
+    },
+    JWT_SECRET,
+    { expiresIn: '30d' }
+  );
+}
+
+function verifyInstitutionContextToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (decoded && decoded.type === 'institution_context' && decoded.institution_id) {
+      return decoded;
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Shared helper to create, change, or reset an institution's 8-10 digit PIN.
+ * Enforces format, cross-institution uniqueness, hashing, and audit logging.
+ */
+async function setInstitutionPinRecord({ institutionId, pin, actorId, actorType, req }) {
+  const validation = validateInstitutionalPin(pin);
+  if (!validation.valid) {
+    return { status: 400, error: validation.message };
+  }
+
+  const cleanPin = validation.pin;
+  const lookupHash = hashInstitutionalPinLookup(cleanPin);
+
+  const { data: conflictRow, error: conflictErr } = await supabase
+    .from('institution_pins')
+    .select('id, institution_id, status')
+    .eq('pin_lookup_hash', lookupHash)
+    .maybeSingle();
+
+  if (conflictErr) {
+    return { status: 503, error: 'Database service unavailable.' };
+  }
+
+  if (conflictRow && conflictRow.institution_id !== institutionId) {
+    return { status: 409, error: 'This Institutional PIN is already assigned to another institution. Please choose a different 8–10 digit PIN.' };
+  }
+
+  const bcryptHash = await hashInstitutionalPinBcrypt(cleanPin);
+  const nowIso = new Date().toISOString();
+
+  await supabase
+    .from('institution_pins')
+    .update({ status: 'revoked', updated_at: nowIso, updated_by: actorId })
+    .eq('institution_id', institutionId)
+    .eq('status', 'active');
+
+  if (conflictRow && conflictRow.institution_id === institutionId) {
+    const { error: reactivateErr } = await supabase
+      .from('institution_pins')
+      .update({
+        pin_bcrypt_hash: bcryptHash,
+        status: 'active',
+        updated_at: nowIso,
+        updated_by: actorId
+      })
+      .eq('id', conflictRow.id);
+
+    if (reactivateErr) {
+      return { status: 503, error: 'Failed to update Institutional PIN.' };
+    }
+  } else {
+    const { error: insertErr } = await supabase
+      .from('institution_pins')
+      .insert([{
+        institution_id: institutionId,
+        pin_lookup_hash: lookupHash,
+        pin_bcrypt_hash: bcryptHash,
+        status: 'active',
+        created_at: nowIso,
+        updated_at: nowIso,
+        updated_by: actorId
+      }]);
+
+    if (insertErr) {
+      if (insertErr.code === '23505') {
+        return { status: 409, error: 'This Institutional PIN is already assigned to another institution.' };
+      }
+      return { status: 503, error: 'Failed to store Institutional PIN in database.' };
+    }
+  }
+
+  await logPlatformAudit(actorId, actorType, 'INSTITUTION_PIN_UPDATED', institutionId, { updated_by: actorId }, req);
+  return { status: 200, ok: true };
 }
 
 /**
@@ -531,7 +673,7 @@ const platformLimiter = rateLimit({
 // ============================================================================
 async function verifyRole(req, res, next) {
   const token = req.headers.authorization?.split(' ')[1];
-  
+
   if (!token) {
     return res.status(401).json({ error: 'No token provided' });
   }
@@ -544,12 +686,16 @@ async function verifyRole(req, res, next) {
     if (decoded.role === 'admin') {
       const { data: adminRecord, error: adminErr } = await supabase
         .from('admins')
-        .select('id, username, institution_id')
+        .select('id, username, institution_id, token_version')
         .eq('id', decoded.user_id)
         .single();
 
       if (adminErr || !adminRecord) {
         return res.status(401).json({ error: 'Admin account revoked or deleted' });
+      }
+
+      if (adminRecord.token_version !== undefined && decoded.token_version !== undefined && adminRecord.token_version !== decoded.token_version) {
+        return res.status(401).json({ error: 'Session expired due to credential update. Please sign in again.' });
       }
 
       if (!adminRecord.institution_id) {
@@ -571,12 +717,16 @@ async function verifyRole(req, res, next) {
     } else if (decoded.role === 'driver') {
       const { data: driverRecord, error: driverErr } = await supabase
         .from('drivers')
-        .select('id, username, assigned_bus, institution_id')
+        .select('id, username, assigned_bus, institution_id, token_version')
         .eq('id', decoded.user_id)
         .single();
 
       if (driverErr || !driverRecord) {
         return res.status(401).json({ error: 'Driver account revoked or deleted' });
+      }
+
+      if (driverRecord.token_version !== undefined && decoded.token_version !== undefined && driverRecord.token_version !== decoded.token_version) {
+        return res.status(401).json({ error: 'Session expired due to credential update. Please sign in again.' });
       }
 
       if (!driverRecord.institution_id) {
@@ -618,8 +768,8 @@ function requireRole(allowedRoles) {
   return (req, res, next) => {
     verifyRole(req, res, () => {
       if (!allowedRoles.includes(req.user.role)) {
-        return res.status(403).json({ 
-          error: `Forbidden: Requires one of ${allowedRoles.join(', ')}` 
+        return res.status(403).json({
+          error: `Forbidden: Requires one of ${allowedRoles.join(', ')}`
         });
       }
       next();
@@ -630,8 +780,8 @@ function requireRole(allowedRoles) {
 function requireSuperAdmin(req, res, next) {
   verifyRole(req, res, () => {
     if (req.user?.role !== 'super_admin') {
-      return res.status(403).json({ 
-        error: 'Forbidden: Platform Super Admin privileges required' 
+      return res.status(403).json({
+        error: 'Forbidden: Platform Super Admin privileges required'
       });
     }
     next();
@@ -646,9 +796,9 @@ function requireSuperAdmin(req, res, next) {
 app.post('/api/auth/generate-invitation', requireRole(['admin']), async (req, res) => {
   try {
     const { email, role, college_id } = req.body;
-    
+
     const invitationToken = crypto.randomBytes(32).toString('hex');
-    
+
     const { data, error } = await supabase
       .from('invitations')
       .insert({
@@ -661,13 +811,13 @@ app.post('/api/auth/generate-invitation', requireRole(['admin']), async (req, re
         used: false
       })
       .select();
-    
+
     if (error) {
       return res.status(500).json({ error: error.message });
     }
-    
+
     const registrationLink = `${process.env.FRONTEND_URL}/register.html?token=${invitationToken}`;
-    
+
     res.json({
       success: true,
       message: 'Invitation created',
@@ -683,11 +833,11 @@ app.post('/api/auth/generate-invitation', requireRole(['admin']), async (req, re
 app.post('/api/auth/register-with-token', async (req, res) => {
   try {
     const { token, password, full_name } = req.body;
-    
+
     if (!token || !password || !full_name) {
       return res.status(400).json({ error: 'Missing required fields' });
     }
-    
+
     const { data: invitation, error: inviteError } = await supabase
       .from('invitations')
       .select('*')
@@ -695,14 +845,14 @@ app.post('/api/auth/register-with-token', async (req, res) => {
       .eq('used', false)
       .gt('expires_at', new Date().toISOString())
       .single();
-    
+
     if (inviteError || !invitation) {
       return res.status(400).json({ error: 'Invalid or expired invitation token' });
     }
-    
+
     const email = invitation.email;
     const role = invitation.role;
-    
+
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
       email,
       password,
@@ -713,16 +863,16 @@ app.post('/api/auth/register-with-token', async (req, res) => {
         college_id: invitation.college_id
       }
     });
-    
+
     if (authError) {
       return res.status(500).json({ error: authError.message });
     }
-    
+
     await supabase
       .from('invitations')
       .update({ used: true, used_at: new Date().toISOString() })
       .eq('token', token);
-    
+
     res.json({
       success: true,
       message: 'Account created successfully',
@@ -738,33 +888,63 @@ app.post('/api/auth/register-with-token', async (req, res) => {
 
 app.post('/api/auth/login-admin', async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { username, password, institution_id, institution_token } = req.body;
 
     // Input validation
     if (!username || !password ||
-        typeof username !== 'string' || typeof password !== 'string' ||
-        username.length > 64 || password.length > 128) {
+      typeof username !== 'string' || typeof password !== 'string' ||
+      username.length > 64 || password.length > 128) {
       return res.status(401).json({ error: 'Invalid admin credentials' });
     }
-    
-    // Check credentials against the hashed password
-    const { data: adminData, error: adminError } = await supabase
-      .from('admins')
-      .select('id, username, password_hash, institution_id')
-      .eq('username', username)
-      .single();
 
-    if (adminError && adminError.code !== 'PGRST116') {
+    let scopedInstId = (institution_id && typeof institution_id === 'string') ? institution_id : null;
+    if (institution_token) {
+      const ctx = verifyInstitutionContextToken(institution_token);
+      if (!ctx) {
+        return res.status(401).json({ error: 'Institution verification expired. Please re-enter your Institutional PIN.' });
+      }
+      if (scopedInstId && scopedInstId !== ctx.institution_id) {
+        return res.status(403).json({ error: 'Institution context mismatch.' });
+      }
+      scopedInstId = ctx.institution_id;
+    }
+
+    // Check credentials against the hashed password (scoped to institution if provided)
+    let query = supabase
+      .from('admins')
+      .select('id, username, password_hash, institution_id, token_version')
+      .eq('username', username);
+
+    if (scopedInstId) {
+      query = query.eq('institution_id', scopedInstId);
+    }
+
+    const { data: adminList, error: adminError } = await query;
+
+    if (adminError) {
       console.error('[login-admin] DB Error:', adminError);
       return res.status(500).json({ error: 'Database connection failed. Please try again later.' });
     }
 
-    if (!adminData) {
+    if (!adminList || adminList.length === 0) {
       return res.status(401).json({ error: 'Invalid admin credentials' });
     }
 
-    const validPassword = await bcrypt.compare(password, adminData.password_hash);
-    if (!validPassword) {
+    // If multiple institutions share username and no institution_id was specified, require institution context
+    if (adminList.length > 1 && !scopedInstId) {
+      return res.status(400).json({ error: 'Multiple institution accounts found. Please enter your Institutional PIN first.' });
+    }
+
+    let adminData = null;
+    for (const candidate of adminList) {
+      const ok = await bcrypt.compare(password, candidate.password_hash);
+      if (ok) {
+        adminData = candidate;
+        break;
+      }
+    }
+
+    if (!adminData) {
       return res.status(401).json({ error: 'Invalid admin credentials' });
     }
 
@@ -774,7 +954,7 @@ app.post('/api/auth/login-admin', async (req, res) => {
 
     const { data: inst, error: instErr } = await supabase
       .from('institutions')
-      .select('id, status')
+      .select('id, institution_name, institution_code, status')
       .eq('id', adminData.institution_id)
       .single();
 
@@ -783,16 +963,24 @@ app.post('/api/auth/login-admin', async (req, res) => {
     }
 
     const token = jwt.sign(
-      { 
-        user_id: adminData.id || username, 
-        username, 
+      {
+        user_id: adminData.id || username,
+        username,
         role: 'admin',
-        institution_id: adminData.institution_id 
-      }, 
-      JWT_SECRET, 
+        institution_id: adminData.institution_id,
+        token_version: adminData.token_version || 1
+      },
+      JWT_SECRET,
       { expiresIn: '7d' }
     );
-    res.json({ success: true, token, username });
+    res.json({
+      success: true,
+      token,
+      username,
+      institution_id: adminData.institution_id,
+      institution_name: inst.institution_name,
+      institution_code: inst.institution_code
+    });
   } catch (error) {
     console.error('[login-admin] Error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -801,33 +989,62 @@ app.post('/api/auth/login-admin', async (req, res) => {
 
 app.post('/api/auth/login-driver', async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { username, password, institution_id, institution_token } = req.body;
 
     // Input validation
     if (!username || !password ||
-        typeof username !== 'string' || typeof password !== 'string' ||
-        username.length > 64 || password.length > 128) {
+      typeof username !== 'string' || typeof password !== 'string' ||
+      username.length > 64 || password.length > 128) {
       return res.status(401).json({ error: 'Invalid username or password' });
     }
-    
-    // Check credentials against the hashed password
-    const { data: driverData, error: driverError } = await supabase
-      .from('drivers')
-      .select('id, username, password_hash, assigned_bus, institution_id')
-      .eq('username', username)
-      .single();
 
-    if (driverError && driverError.code !== 'PGRST116') {
+    let scopedInstId = (institution_id && typeof institution_id === 'string') ? institution_id : null;
+    if (institution_token) {
+      const ctx = verifyInstitutionContextToken(institution_token);
+      if (!ctx) {
+        return res.status(401).json({ error: 'Institution verification expired. Please re-enter your Institutional PIN.' });
+      }
+      if (scopedInstId && scopedInstId !== ctx.institution_id) {
+        return res.status(403).json({ error: 'Institution context mismatch.' });
+      }
+      scopedInstId = ctx.institution_id;
+    }
+
+    // Check credentials against the hashed password (scoped to institution if provided)
+    let query = supabase
+      .from('drivers')
+      .select('id, username, password_hash, assigned_bus, institution_id, token_version')
+      .eq('username', username);
+
+    if (scopedInstId) {
+      query = query.eq('institution_id', scopedInstId);
+    }
+
+    const { data: driverList, error: driverError } = await query;
+
+    if (driverError) {
       console.error('[login-driver] DB Error:', driverError);
       return res.status(500).json({ error: 'Database connection failed. Please try again later.' });
     }
 
-    if (!driverData) {
+    if (!driverList || driverList.length === 0) {
       return res.status(401).json({ error: 'Invalid username or password' });
     }
 
-    const validPassword = await bcrypt.compare(password, driverData.password_hash);
-    if (!validPassword) {
+    if (driverList.length > 1 && !scopedInstId) {
+      return res.status(400).json({ error: 'Multiple institution accounts found. Please enter your Institutional PIN first.' });
+    }
+
+    let driverData = null;
+    for (const candidate of driverList) {
+      const ok = await bcrypt.compare(password, candidate.password_hash);
+      if (ok) {
+        driverData = candidate;
+        break;
+      }
+    }
+
+    if (!driverData) {
       return res.status(401).json({ error: 'Invalid username or password' });
     }
 
@@ -837,7 +1054,7 @@ app.post('/api/auth/login-driver', async (req, res) => {
 
     const { data: inst, error: instErr } = await supabase
       .from('institutions')
-      .select('id, status')
+      .select('id, institution_name, institution_code, status')
       .eq('id', driverData.institution_id)
       .single();
 
@@ -846,14 +1063,15 @@ app.post('/api/auth/login-driver', async (req, res) => {
     }
 
     const token = jwt.sign(
-      { 
-        user_id: driverData.id, 
-        username, 
-        role: 'driver', 
+      {
+        user_id: driverData.id,
+        username,
+        role: 'driver',
         assignedBus: driverData.assigned_bus,
-        institution_id: driverData.institution_id 
-      }, 
-      JWT_SECRET, 
+        institution_id: driverData.institution_id,
+        token_version: driverData.token_version || 1
+      },
+      JWT_SECRET,
       { expiresIn: '5d' }
     );
 
@@ -862,15 +1080,19 @@ app.post('/api/auth/login-driver', async (req, res) => {
       await supabase.from('driver_sessions').upsert({
         bus_id: driverData.assigned_bus,
         driver_name: username,
+        institution_id: driverData.institution_id,
         is_online: true,
         last_seen: new Date().toISOString()
       }, { onConflict: 'bus_id' });
     }
 
-    res.json({ 
-      success: true, 
-      token, 
-      driver: { id: driverData.id, username, assignedBus: driverData.assigned_bus } 
+    res.json({
+      success: true,
+      token,
+      driver: { id: driverData.id, username, assignedBus: driverData.assigned_bus },
+      institution_id: driverData.institution_id,
+      institution_name: inst.institution_name,
+      institution_code: inst.institution_code
     });
   } catch (error) {
     console.error('[login-driver] Error:', error);
@@ -882,7 +1104,7 @@ app.post('/api/auth/logout-driver', async (req, res) => {
   try {
     const token = req.headers.authorization?.split(' ')[1];
     if (!token) return res.status(401).json({ success: false });
-    
+
     const decoded = jwt.verify(token, JWT_SECRET);
     if (decoded.assignedBus) {
       // 1. Mark driver session offline
@@ -908,11 +1130,33 @@ app.get('/api/auth/verify', async (req, res) => {
 
     // ACTIVE DATABASE CHECK FOR HIGH SECURITY
     if (decoded.role === 'admin') {
-      const { data } = await supabase.from('admins').select('id').eq('username', decoded.username).single();
+      const { data } = await supabase
+        .from('admins')
+        .select('id, institution_id, token_version')
+        .eq('id', decoded.user_id)
+        .single();
       if (!data) return res.status(401).json({ valid: false });
+      if (data.token_version !== undefined && decoded.token_version !== undefined && data.token_version !== decoded.token_version) {
+        return res.status(401).json({ valid: false });
+      }
+      if (data.institution_id) {
+        const { data: inst } = await supabase.from('institutions').select('status').eq('id', data.institution_id).single();
+        if (!inst || inst.status !== 'active') return res.status(401).json({ valid: false });
+      }
     } else if (decoded.role === 'driver') {
-      const { data } = await supabase.from('drivers').select('id').eq('id', decoded.user_id).single();
+      const { data } = await supabase
+        .from('drivers')
+        .select('id, institution_id, token_version')
+        .eq('id', decoded.user_id)
+        .single();
       if (!data) return res.status(401).json({ valid: false });
+      if (data.token_version !== undefined && decoded.token_version !== undefined && data.token_version !== decoded.token_version) {
+        return res.status(401).json({ valid: false });
+      }
+      if (data.institution_id) {
+        const { data: inst } = await supabase.from('institutions').select('status').eq('id', data.institution_id).single();
+        if (!inst || inst.status !== 'active') return res.status(401).json({ valid: false });
+      }
     }
 
     res.json({ valid: true, user: decoded });
@@ -924,10 +1168,16 @@ app.get('/api/auth/verify', async (req, res) => {
 // STUDENT / FACULTY LOGIN via GOOGLE
 app.post('/api/auth/google', async (req, res) => {
   try {
-    const { token: googleToken } = req.body;
-    
+    const { token: googleToken, institution_id, institution_token } = req.body;
+
     if (!googleToken) {
       return res.status(400).json({ error: 'Missing token' });
+    }
+
+    let scopedInstId = (institution_id && typeof institution_id === 'string') ? institution_id : null;
+    if (institution_token) {
+      const ctx = verifyInstitutionContextToken(institution_token);
+      if (ctx) scopedInstId = ctx.institution_id;
     }
 
     const ticket = await googleClient.verifyIdToken({
@@ -939,12 +1189,14 @@ app.post('/api/auth/google', async (req, res) => {
 
     // All verified Google users are allowed - no access restrictions
     // 2. Check Students table
-    let { data: studentData, error: studentError } = await supabase
+    let studentQuery = supabase
       .from('students')
-      .select('id, email')
-      .eq('email', email)
-      .limit(1)
-      .maybeSingle();
+      .select('id, email, institution_id')
+      .eq('email', email);
+    if (scopedInstId) {
+      studentQuery = studentQuery.eq('institution_id', scopedInstId);
+    }
+    let { data: studentData, error: studentError } = await studentQuery.limit(1).maybeSingle();
 
     if (studentError) {
       console.error('[auth-google] Error checking students table:', studentError);
@@ -952,21 +1204,24 @@ app.post('/api/auth/google', async (req, res) => {
     }
 
     if (studentData) {
+      const effectiveInstId = scopedInstId || studentData.institution_id || null;
       const token = jwt.sign(
-        { user_id: studentData.id, email, role: 'student' },
+        { user_id: studentData.id, email, role: 'student', institution_id: effectiveInstId },
         JWT_SECRET,
         { expiresIn: '7d' }
       );
-      return res.json({ success: true, token, role: 'student', user: studentData });
+      return res.json({ success: true, token, role: 'student', user: studentData, institution_id: effectiveInstId });
     }
 
     // Check Faculty table
-    let { data: facultyData, error: facultyError } = await supabase
+    let facultyQuery = supabase
       .from('faculty')
-      .select('id, email')
-      .eq('email', email)
-      .limit(1)
-      .maybeSingle();
+      .select('id, email, institution_id')
+      .eq('email', email);
+    if (scopedInstId) {
+      facultyQuery = facultyQuery.eq('institution_id', scopedInstId);
+    }
+    let { data: facultyData, error: facultyError } = await facultyQuery.limit(1).maybeSingle();
 
     if (facultyError) {
       console.error('[auth-google] Error checking faculty table:', facultyError);
@@ -974,19 +1229,22 @@ app.post('/api/auth/google', async (req, res) => {
     }
 
     if (facultyData) {
+      const effectiveInstId = scopedInstId || facultyData.institution_id || null;
       const token = jwt.sign(
-        { user_id: facultyData.id, email, role: 'faculty' },
+        { user_id: facultyData.id, email, role: 'faculty', institution_id: effectiveInstId },
         JWT_SECRET,
         { expiresIn: '7d' }
       );
-      return res.json({ success: true, token, role: 'faculty', user: facultyData });
+      return res.json({ success: true, token, role: 'faculty', user: facultyData, institution_id: effectiveInstId });
     }
 
     // If not found in either student or faculty, auto-register as a student
+    const insertPayload = { id: crypto.randomUUID(), email };
+    if (scopedInstId) insertPayload.institution_id = scopedInstId;
     const { data: newStudent, error: insertError } = await supabase
       .from('students')
-      .insert([{ id: crypto.randomUUID(), email }])
-      .select('id, email')
+      .insert([insertPayload])
+      .select('id, email, institution_id')
       .single();
 
     if (insertError) {
@@ -995,11 +1253,11 @@ app.post('/api/auth/google', async (req, res) => {
     }
 
     const token = jwt.sign(
-      { user_id: newStudent.id, email, role: 'student' },
+      { user_id: newStudent.id, email, role: 'student', institution_id: newStudent.institution_id || scopedInstId || null },
       JWT_SECRET,
       { expiresIn: '7d' }
     );
-    return res.json({ success: true, token, role: 'student', user: newStudent });
+    return res.json({ success: true, token, role: 'student', user: newStudent, institution_id: newStudent.institution_id || scopedInstId || null });
   } catch (error) {
     console.error('[auth-google] Error:', error);
     res.status(500).json({ error: 'Internal server error during Google Sign-In' });
@@ -1022,27 +1280,33 @@ app.post('/api/auth/register-driver', requireRole(['admin']), async (req, res) =
     }
 
     const password_hash = await bcrypt.hash(password, 12);
+    const institution_id = req.user.institution_id;
 
-    // Check if a driver for this bus already exists
+    if (!institution_id) {
+      return res.status(403).json({ error: 'Admin has no institution assigned' });
+    }
+
+    // Check if a driver for this bus already exists in this institution
     const { data: existing } = await supabase
       .from('drivers')
-      .select('id')
+      .select('id, token_version')
       .eq('assigned_bus', busId)
-      .single();
+      .eq('institution_id', institution_id)
+      .maybeSingle();
 
     let result;
     if (existing) {
-      // Update existing driver's credentials
+      // Update existing driver's credentials & bump token_version
       result = await supabase
         .from('drivers')
-        .update({ username, password_hash })
-        .eq('assigned_bus', busId)
+        .update({ username, password_hash, token_version: (existing.token_version || 1) + 1 })
+        .eq('id', existing.id)
         .select();
     } else {
-      // Insert new driver record
+      // Insert new driver record scoped to the institution
       result = await supabase
         .from('drivers')
-        .insert({ username, password_hash, assigned_bus: busId })
+        .insert({ username, password_hash, assigned_bus: busId, institution_id, token_version: 1 })
         .select();
     }
 
@@ -1062,7 +1326,7 @@ app.post('/api/auth/register-driver', requireRole(['admin']), async (req, res) =
 app.get('/api/auth/validate-token/:token', async (req, res) => {
   try {
     const { token } = req.params;
-    
+
     const { data, error } = await supabase
       .from('invitations')
       .select('email, role, expires_at')
@@ -1070,11 +1334,11 @@ app.get('/api/auth/validate-token/:token', async (req, res) => {
       .eq('used', false)
       .gt('expires_at', new Date().toISOString())
       .single();
-    
+
     if (error || !data) {
       return res.status(400).json({ valid: false, error: 'Invalid or expired token' });
     }
-    
+
     res.json({
       valid: true,
       email: data.email,
@@ -1193,19 +1457,21 @@ app.post('/api/trip/end', requireRole(['driver']), async (req, res) => {
 // ============================================================================
 app.get('/api/analytics', requireRole(['admin']), async (req, res) => {
   try {
+    const instId = req.user.institution_id;
     const { data: history, error } = await supabase
       .from('trips')
       .select('id, bus_id, trip_type, status, started_at, completed_at, driver_id')
       .eq('status', 'completed')
+      .eq('institution_id', instId)
       .order('started_at', { ascending: false })
       .limit(100);
     if (error) throw error;
 
-    // Enrich with bus route names
+    // Enrich with bus route names (scoped to institution)
     const busIds = [...new Set(history.map(t => t.bus_id))];
     let buses = [];
     if (busIds.length > 0) {
-      const { data } = await supabase.from('buses').select('id, route_name, driver_name').in('id', busIds);
+      const { data } = await supabase.from('buses').select('id, route_name, driver_name').eq('institution_id', instId).in('id', busIds);
       if (data) buses = data;
     }
     const busMap = {};
@@ -1217,7 +1483,7 @@ app.get('/api/analytics', requireRole(['admin']), async (req, res) => {
         const hour = new Date(t.started_at).getHours();
         timeBasedRoute = hour < 12 ? 'morning' : 'evening';
       }
-      
+
       return {
         ...t,
         route_name: busMap[t.bus_id]?.route_name || timeBasedRoute,
@@ -1235,15 +1501,18 @@ app.get('/api/analytics', requireRole(['admin']), async (req, res) => {
 
 app.delete('/api/analytics/clear', requireRole(['admin']), async (req, res) => {
   try {
+    const instId = req.user.institution_id;
     const { error } = await supabase
       .from('trips')
       .delete()
-      .eq('status', 'completed');
-      
+      .eq('status', 'completed')
+      .eq('institution_id', instId);
+
     if (error) throw error;
 
     await supabase.from('admin_logs').insert({
       admin_username: req.user.username,
+      institution_id: instId,
       action_text: 'Cleared trip analytics history'
     });
 
@@ -1253,25 +1522,47 @@ app.delete('/api/analytics/clear', requireRole(['admin']), async (req, res) => {
   }
 });
 
+// Driver: Recover own active trip securely without direct Supabase anon query (works with strict RLS)
+app.get('/api/trip/active/me', requireRole(['driver']), async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('trips')
+      .select('id, bus_id, trip_type, started_at, current_stop_index, institution_id')
+      .eq('driver_id', req.user.user_id)
+      .eq('institution_id', req.user.institution_id)
+      .eq('status', 'active')
+      .order('started_at', { ascending: false })
+      .limit(1);
+
+    if (error) return res.status(500).json({ error: error.message });
+    res.json({ success: true, trip: data && data.length > 0 ? data[0] : null });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 
 
 
 app.get('/api/trip/:trip_id/info', requireRole(['student', 'faculty']), async (req, res) => {
-    try {
-      const { trip_id } = req.params;
-      const { data, error } = await supabase
-        .from('trips')
-        .select('*')
-        .eq('id', trip_id)
-        .single();
-      if (error || !data) {
-        return res.status(404).json({ error: 'Trip not found' });
-      }
-      res.json({ success: true, trip: data });
-    } catch (error) {
-      res.status(500).json({ error: error.message });
+  try {
+    const { trip_id } = req.params;
+    const { data, error } = await supabase
+      .from('trips')
+      .select('*')
+      .eq('id', trip_id)
+      .single();
+    if (error || !data) {
+      return res.status(404).json({ error: 'Trip not found' });
     }
+    if (req.user.institution_id && data.institution_id && data.institution_id !== req.user.institution_id) {
+      return res.status(403).json({ error: 'Forbidden: Trip belongs to another institution' });
+    }
+    res.json({ success: true, trip: data });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
   }
+}
 );
 
 app.get('/api/admin/users', requireRole(['admin']), async (req, res) => {
@@ -1293,14 +1584,19 @@ app.get('/api/admin/users', requireRole(['admin']), async (req, res) => {
 app.get('/api/trip/:bus_id', async (req, res) => {
   try {
     const { bus_id } = req.params;
+    const { institution_id } = req.query;
     const busNum = String(bus_id).replace(/\D/g, '');
     const searchId = busNum ? `Bus ${busNum}` : bus_id;
 
-    const { data, error } = await supabase
+    let query = supabase
       .from('trips')
       .select('*')
       .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`)
-      .eq('status', 'active')
+      .eq('status', 'active');
+    if (institution_id && typeof institution_id === 'string') {
+      query = query.eq('institution_id', institution_id);
+    }
+    const { data, error } = await query
       .order('started_at', { ascending: false })
       .limit(1);
 
@@ -1314,13 +1610,18 @@ app.get('/api/trip/:bus_id', async (req, res) => {
 app.get('/api/location/bus/:bus_id', async (req, res) => {
   try {
     const { bus_id } = req.params;
+    const { institution_id } = req.query;
     const busNum = String(bus_id).replace(/\D/g, '');
     const searchId = busNum ? `Bus ${busNum}` : bus_id;
-    
-    const { data, error } = await supabase
+
+    let query = supabase
       .from('current_bus_locations')
       .select('*')
-      .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`)
+      .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`);
+    if (institution_id && typeof institution_id === 'string') {
+      query = query.eq('institution_id', institution_id);
+    }
+    const { data, error } = await query
       .order('updated_at', { ascending: false })
       .limit(1);
 
@@ -1381,14 +1682,23 @@ app.get('/api/public/buses', async (req, res) => {
 app.get('/api/public/bus-status/:bus_id', async (req, res) => {
   try {
     const { bus_id } = req.params;
-    const { trip_id } = req.query; // optional
+    const { trip_id, institution_id } = req.query; // optional
     const busNum = String(bus_id).replace(/\D/g, '');
     const searchId = busNum ? `Bus ${busNum}` : bus_id;
 
+    let busQ = supabase.from('buses').select('driver_name, institution_id').or(`id.eq."${searchId}",id.eq."Bus${busNum}",id.eq."${bus_id}"`);
+    let sesQ = supabase.from('driver_sessions').select('driver_name, is_online, last_seen, institution_id').or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`);
+    let locQ = supabase.from('current_bus_locations').select('*').or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`);
+    if (institution_id && typeof institution_id === 'string') {
+      busQ = busQ.eq('institution_id', institution_id);
+      sesQ = sesQ.eq('institution_id', institution_id);
+      locQ = locQ.eq('institution_id', institution_id);
+    }
+
     const [busRes, sessionRes, locRes] = await Promise.all([
-      supabase.from('buses').select('driver_name').or(`id.eq."${searchId}",id.eq."Bus${busNum}",id.eq."${bus_id}"`).limit(1),
-      supabase.from('driver_sessions').select('driver_name, is_online, last_seen').or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`).order('last_seen', { ascending: false }).limit(1),
-      supabase.from('current_bus_locations').select('*').or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`).order('updated_at', { ascending: false }).limit(1)
+      busQ.limit(1),
+      sesQ.order('last_seen', { ascending: false }).limit(1),
+      locQ.order('updated_at', { ascending: false }).limit(1)
     ]);
 
     let tripStatus = null;
@@ -1505,10 +1815,10 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
       return res.status(400).json({ error: 'Invalid GPS coordinates.' });
     }
 
-    // 2. SECURITY CHECK: Verify this driver actually started this active trip
+    // 2. SECURITY CHECK: Verify this driver actually started this active trip & owns institution
     const { data: tripData, error: tripError } = await supabase
       .from('trips')
-      .select('id, status')
+      .select('id, status, institution_id')
       .eq('id', trip_id)
       .eq('driver_id', driver_id)
       .eq('bus_id', bus_id)
@@ -1516,6 +1826,10 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
 
     if (tripError || !tripData) {
       return res.status(403).json({ error: 'Forbidden: You do not have ownership of this active trip or bus.' });
+    }
+
+    if (tripData.institution_id && req.user.institution_id && tripData.institution_id !== req.user.institution_id) {
+      return res.status(403).json({ error: 'Forbidden: Cross-institution trip submission rejected.' });
     }
 
     if (tripData.status !== 'active') {
@@ -1530,7 +1844,7 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
       .single();
 
     let verifiedSpeed = (typeof speed_kmh === 'number' && !isNaN(speed_kmh) && speed_kmh >= 0) ? speed_kmh : 0;
-    
+
     // Server-side velocity validation & anti-teleportation check
     if (existingLoc && existingLoc.latitude && existingLoc.longitude && existingLoc.updated_at) {
       const prevLat = parseFloat(existingLoc.latitude);
@@ -1558,6 +1872,7 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
     // 4. Update driver session heartbeat automatically with location ping
     await supabase.from('driver_sessions').update({
       is_online: true,
+      institution_id: req.user.institution_id,
       last_seen: new Date().toISOString()
     }).eq('bus_id', bus_id);
 
@@ -1566,6 +1881,7 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
     if (existingLoc) {
       ({ data, error } = await supabase.from('current_bus_locations').update({
         trip_id,
+        institution_id: req.user.institution_id,
         source_role: 'driver',
         source_user_id: driver_id,
         latitude: lat,
@@ -1573,12 +1889,13 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
         speed_kmh: verifiedSpeed,
         updated_at: new Date().toISOString()
       })
-      .eq('bus_id', bus_id)
-      .select());
+        .eq('bus_id', bus_id)
+        .select());
     } else {
       ({ data, error } = await supabase.from('current_bus_locations').insert({
         trip_id,
         bus_id,
+        institution_id: req.user.institution_id,
         source_role: 'driver',
         source_user_id: driver_id,
         latitude: lat,
@@ -1605,12 +1922,19 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
 app.post('/api/admin/buses', requireRole(['admin']), async (req, res) => {
   try {
     const { id, isNew, busPayload } = req.body;
+    const instId = req.user.institution_id;
+    const safePayload = { ...(busPayload || {}), institution_id: instId };
     let data, error;
     if (isNew) {
-      busPayload.id = id;
-      ({ data, error } = await supabase.from('buses').insert(busPayload).select());
+      safePayload.id = id;
+      ({ data, error } = await supabase.from('buses').insert(safePayload).select());
     } else {
-      ({ data, error } = await supabase.from('buses').update(busPayload).eq('id', id).select());
+      const { data: existingBus } = await supabase.from('buses').select('id, institution_id').eq('id', id).maybeSingle();
+      if (!existingBus) return res.status(404).json({ error: 'Bus not found' });
+      if (existingBus.institution_id && existingBus.institution_id !== instId) {
+        return res.status(403).json({ error: 'Forbidden: Bus belongs to another institution' });
+      }
+      ({ data, error } = await supabase.from('buses').update(safePayload).eq('id', id).eq('institution_id', instId).select());
     }
     if (error) {
       console.error('[Admin Buses Error]', error);
@@ -1626,10 +1950,15 @@ app.post('/api/admin/buses', requireRole(['admin']), async (req, res) => {
 app.delete('/api/admin/buses/:id', requireRole(['admin']), async (req, res) => {
   try {
     const busId = req.params.id;
-    // Handle cascading deletions securely via backend
-    await supabase.from('driver_sessions').delete().eq('bus_id', busId);
-    await supabase.from('drivers').update({ assigned_bus: null }).eq('assigned_bus', busId);
-    const { data, error } = await supabase.from('buses').delete().eq('id', busId);
+    const instId = req.user.institution_id;
+    const { data: existingBus } = await supabase.from('buses').select('id, institution_id').eq('id', busId).maybeSingle();
+    if (!existingBus) return res.status(404).json({ error: 'Bus not found' });
+    if (existingBus.institution_id && existingBus.institution_id !== instId) {
+      return res.status(403).json({ error: 'Forbidden: Bus belongs to another institution' });
+    }
+    await supabase.from('driver_sessions').delete().eq('bus_id', busId).eq('institution_id', instId);
+    await supabase.from('drivers').update({ assigned_bus: null }).eq('assigned_bus', busId).eq('institution_id', instId);
+    const { data, error } = await supabase.from('buses').delete().eq('id', busId).eq('institution_id', instId);
     if (error) return res.status(500).json({ error: error.message });
     res.json({ success: true, data });
   } catch (err) {
@@ -1641,7 +1970,7 @@ app.post('/api/admin/logs', requireRole(['admin']), async (req, res) => {
   try {
     const { action_text } = req.body;
     const admin_username = req.user.username;
-    const { data, error } = await supabase.from('admin_logs').insert({ admin_username, action_text }).select();
+    const { data, error } = await supabase.from('admin_logs').insert({ admin_username, action_text, institution_id: req.user.institution_id }).select();
     if (error) return res.status(500).json({ error: error.message });
     res.json({ success: true, data });
   } catch (err) {
@@ -1651,7 +1980,7 @@ app.post('/api/admin/logs', requireRole(['admin']), async (req, res) => {
 
 app.delete('/api/admin/logs', requireRole(['admin']), async (req, res) => {
   try {
-    const { data, error } = await supabase.from('admin_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    const { data, error } = await supabase.from('admin_logs').delete().eq('institution_id', req.user.institution_id);
     if (error) return res.status(500).json({ error: error.message });
     res.json({ success: true, data });
   } catch (err) {
@@ -1661,12 +1990,12 @@ app.delete('/api/admin/logs', requireRole(['admin']), async (req, res) => {
 
 app.get('/api/admin/dashboard-data', requireRole(['admin']), async (req, res) => {
   try {
-    // Fetch all admin dashboard data in one go securely via Service Role
+    const instId = req.user.institution_id;
     const [busesRes, sessionsRes, logsRes, sosRes] = await Promise.all([
-      supabase.from('buses').select('*').order('id').limit(100),
-      supabase.from('driver_sessions').select('*').limit(100),
-      supabase.from('admin_logs').select('*').order('created_at', { ascending: false }).limit(50),
-      supabase.from('sos_alerts').select('*').eq('status', 'active')
+      supabase.from('buses').select('*').eq('institution_id', instId).order('id').limit(100),
+      supabase.from('driver_sessions').select('*').eq('institution_id', instId).limit(100),
+      supabase.from('admin_logs').select('*').eq('institution_id', instId).order('created_at', { ascending: false }).limit(50),
+      supabase.from('sos_alerts').select('*').eq('institution_id', instId).eq('status', 'active')
     ]);
 
     if (busesRes.error) throw busesRes.error;
@@ -1691,15 +2020,15 @@ app.post('/api/trip/heartbeat', requireRole(['driver']), async (req, res) => {
   try {
     const { bus_id } = req.body;
 
-    // Ownership check: driver can only heartbeat their own assigned bus
     if (req.user.assignedBus && bus_id !== req.user.assignedBus) {
       return res.status(403).json({ error: 'Forbidden: Bus does not belong to this driver.' });
     }
 
-    const { error } = await supabase.from('driver_sessions').update({ 
-      is_online: true, 
-      last_seen: new Date().toISOString() 
-    }).eq('bus_id', bus_id);
+    const { error } = await supabase.from('driver_sessions').update({
+      is_online: true,
+      institution_id: req.user.institution_id,
+      last_seen: new Date().toISOString()
+    }).eq('bus_id', bus_id).eq('institution_id', req.user.institution_id);
     if (error) return res.status(500).json({ error: 'Internal server error' });
     res.json({ success: true });
   } catch (err) {
@@ -1712,7 +2041,10 @@ app.post('/api/trip/sos', requireRole(['driver']), async (req, res) => {
   try {
     const { bus_id, latitude, longitude } = req.body;
 
-    // Input validation on coordinates
+    if (req.user.assignedBus && bus_id !== req.user.assignedBus) {
+      return res.status(403).json({ error: 'Forbidden: Bus does not belong to this driver.' });
+    }
+
     if (latitude !== null && latitude !== undefined && (typeof latitude !== 'number' || latitude < -90 || latitude > 90)) {
       return res.status(400).json({ error: 'Invalid latitude value.' });
     }
@@ -1722,7 +2054,7 @@ app.post('/api/trip/sos', requireRole(['driver']), async (req, res) => {
 
     const driver_name = req.user.username;
     const { data, error } = await supabase.from('sos_alerts').insert({
-      bus_id, driver_name, latitude, longitude, status: 'active'
+      bus_id, driver_name, latitude, longitude, status: 'active', institution_id: req.user.institution_id
     }).select();
     if (error) return res.status(500).json({ error: 'Internal server error' });
     res.json({ success: true, data });
@@ -1737,6 +2069,7 @@ app.get('/api/admin/sos-alerts', requireRole(['admin']), async (req, res) => {
     const { data, error } = await supabase
       .from('sos_alerts')
       .select('*')
+      .eq('institution_id', req.user.institution_id)
       .eq('status', 'active')
       .order('created_at', { ascending: false });
     if (error) return res.status(500).json({ error: error.message });
@@ -1749,19 +2082,22 @@ app.get('/api/admin/sos-alerts', requireRole(['admin']), async (req, res) => {
 app.put('/api/admin/sos-alerts/:bus_id/resolve', requireRole(['admin']), async (req, res) => {
   try {
     const busId = req.params.bus_id;
+    const instId = req.user.institution_id;
     const { error } = await supabase
       .from('sos_alerts')
       .update({ status: 'resolved' })
       .eq('bus_id', busId)
+      .eq('institution_id', instId)
       .eq('status', 'active');
-      
+
     if (error) return res.status(500).json({ error: error.message });
-    
+
     await supabase.from('admin_logs').insert({
       admin_username: req.user.username,
+      institution_id: instId,
       action_text: `Resolved SOS alert for ${busId}`
     });
-    
+
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1771,7 +2107,7 @@ app.put('/api/admin/sos-alerts/:bus_id/resolve', requireRole(['admin']), async (
 app.post('/api/trip/stop-arrival', requireRole(['driver']), async (req, res) => {
   try {
     const { trip_id, stop_name, stop_index } = req.body;
-    
+
     // Check if exists
     const { data: existing } = await supabase.from('stop_arrivals').select('id').eq('trip_id', trip_id).eq('stop_index', stop_index).single();
     if (existing) {
@@ -1792,7 +2128,7 @@ app.put('/api/trip/stop-index', requireRole(['driver']), async (req, res) => {
   try {
     const { trip_id, stop_index } = req.body;
     const driver_id = req.user.user_id;
-    
+
     // Check ownership
     const { data: trip } = await supabase.from('trips').select('id').eq('id', trip_id).eq('driver_id', driver_id).single();
     if (!trip) return res.status(403).json({ error: 'Not your trip' });
@@ -1811,14 +2147,36 @@ app.put('/api/trip/stop-index', requireRole(['driver']), async (req, res) => {
 // CHAT API
 // ============================================================================
 
+// Helper to verify bus belongs to caller's institution
+async function verifyBusInstitutionAccess(busId, institutionId) {
+  if (!busId || !institutionId) return false;
+  const { data: bus } = await supabase
+    .from('buses')
+    .select('id, institution_id')
+    .eq('id', busId)
+    .maybeSingle();
+  if (!bus) return false;
+  return !bus.institution_id || bus.institution_id === institutionId;
+}
+
 // GET all messages for a bus (admin + driver can read)
 app.get('/api/chat/:busId', requireRole(['admin', 'driver']), async (req, res) => {
   try {
     const { busId } = req.params;
+    const instId = req.user.institution_id;
+    if (req.user.role === 'driver' && req.user.assignedBus && busId !== req.user.assignedBus) {
+      return res.status(403).json({ error: 'Forbidden: Bus does not belong to this driver' });
+    }
+    const allowedBus = await verifyBusInstitutionAccess(busId, instId);
+    if (!allowedBus) {
+      return res.status(403).json({ error: 'Forbidden: Bus does not belong to your institution' });
+    }
+
     const { data: messages, error } = await supabase
       .from('driver_messages')
       .select('*')
       .eq('bus_id', busId)
+      .eq('institution_id', instId)
       .order('created_at', { ascending: true })
       .limit(200);
     if (error) throw error;
@@ -1828,6 +2186,7 @@ app.get('/api/chat/:busId', requireRole(['admin', 'driver']), async (req, res) =
       .from('sos_alerts')
       .select('id')
       .eq('bus_id', busId)
+      .eq('institution_id', instId)
       .eq('status', 'active');
 
     const isSosActive = sosAlerts && sosAlerts.length > 0;
@@ -1845,11 +2204,14 @@ app.post('/api/chat/send', requireRole(['driver']), async (req, res) => {
     if (typeof message !== 'string' || message.length > 2000) {
       return res.status(400).json({ error: 'Message too long (max 2000 chars)' });
     }
+    if (req.user.assignedBus && bus_id !== req.user.assignedBus) {
+      return res.status(403).json({ error: 'Forbidden: Bus does not belong to this driver' });
+    }
 
     const sender_role = req.user.role; // always 'driver'
     const { data, error } = await supabase
       .from('driver_messages')
-      .insert([{ bus_id, message: message.trim(), sender_role }])
+      .insert([{ bus_id, message: message.trim(), sender_role, institution_id: req.user.institution_id }])
       .select()
       .single();
     if (error) throw error;
@@ -1865,6 +2227,13 @@ app.post('/api/chat/upload-voice', requireRole(['driver', 'admin']), async (req,
     const { bus_id, audio_base64, mime_type } = req.body;
     if (!bus_id || !audio_base64) {
       return res.status(400).json({ error: 'bus_id and audio_base64 are required' });
+    }
+    if (req.user.role === 'driver' && req.user.assignedBus && bus_id !== req.user.assignedBus) {
+      return res.status(403).json({ error: 'Forbidden: Bus does not belong to this driver' });
+    }
+    const allowedBus = await verifyBusInstitutionAccess(bus_id, req.user.institution_id);
+    if (!allowedBus) {
+      return res.status(403).json({ error: 'Forbidden: Bus does not belong to your institution' });
     }
 
     const mime = mime_type || 'audio/webm';
@@ -1897,7 +2266,7 @@ app.post('/api/chat/upload-voice', requireRole(['driver', 'admin']), async (req,
     const sender_role = req.user.role;
     const { data, error } = await supabase
       .from('driver_messages')
-      .insert([{ bus_id, message: `[VOICE]:${publicUrl}`, sender_role }])
+      .insert([{ bus_id, message: `[VOICE]:${publicUrl}`, sender_role, institution_id: req.user.institution_id }])
       .select()
       .single();
 
@@ -1909,29 +2278,26 @@ app.post('/api/chat/upload-voice', requireRole(['driver', 'admin']), async (req,
   }
 });
 
-// DELETE single message — driver can delete own messages, admin can delete any message
+// DELETE single message — driver can delete own messages, admin can delete within institution
 app.delete('/api/chat/message/:id', requireRole(['admin', 'driver']), async (req, res) => {
   try {
     const { id } = req.params;
-    
-    // Admin bypasses ownership check
-    if (req.user.role === 'admin') {
-      const { error } = await supabase.from('driver_messages').delete().eq('id', id);
-      if (error) throw error;
-      return res.json({ success: true });
-    }
+    const instId = req.user.institution_id;
 
-    // Driver ownership check
     const { data: msg, error: fetchErr } = await supabase
       .from('driver_messages')
-      .select('id, bus_id, sender_role')
+      .select('id, bus_id, sender_role, institution_id')
       .eq('id', id)
       .single();
     if (fetchErr || !msg) return res.status(404).json({ error: 'Message not found' });
-    if (msg.bus_id !== req.user.assignedBus) {
+    if (msg.institution_id && msg.institution_id !== instId) {
+      return res.status(403).json({ error: 'Forbidden: cross-institution message' });
+    }
+
+    if (req.user.role === 'driver' && msg.bus_id !== req.user.assignedBus) {
       return res.status(403).json({ error: 'Forbidden: not your bus' });
     }
-    const { error } = await supabase.from('driver_messages').delete().eq('id', id);
+    const { error } = await supabase.from('driver_messages').delete().eq('id', id).eq('institution_id', instId);
     if (error) throw error;
     res.json({ success: true });
   } catch (err) {
@@ -1943,13 +2309,21 @@ app.delete('/api/chat/message/:id', requireRole(['admin', 'driver']), async (req
 app.delete('/api/chat/:busId', requireRole(['admin']), async (req, res) => {
   try {
     const { busId } = req.params;
+    const instId = req.user.institution_id;
+    const allowedBus = await verifyBusInstitutionAccess(busId, instId);
+    if (!allowedBus) {
+      return res.status(403).json({ error: 'Forbidden: Bus does not belong to your institution' });
+    }
+
     const { error } = await supabase
       .from('driver_messages')
       .delete()
-      .eq('bus_id', busId);
+      .eq('bus_id', busId)
+      .eq('institution_id', instId);
     if (error) throw error;
     await supabase.from('admin_logs').insert({
       admin_username: req.user.username,
+      institution_id: instId,
       action_text: `Cleared chat history for ${busId}`
     });
     res.json({ success: true });
@@ -1969,7 +2343,8 @@ app.delete('/api/chat/:busId/trip-end', requireRole(['driver']), async (req, res
     const { error } = await supabase
       .from('driver_messages')
       .delete()
-      .eq('bus_id', busId);
+      .eq('bus_id', busId)
+      .eq('institution_id', req.user.institution_id);
     if (error) throw error;
     res.json({ success: true });
   } catch (err) {
@@ -2048,6 +2423,7 @@ app.post('/api/admin/destination', requireRole(['admin']), async (req, res) => {
     // Log the action
     await supabase.from('admin_logs').insert({
       admin_username: req.user.username,
+      institution_id: req.user.institution_id,
       action_text: `Set destination to: ${name.trim()} (${lat.toFixed(4)}, ${lon.toFixed(4)})`
     });
 
@@ -2076,7 +2452,7 @@ app.post('/api/admin/destination', requireRole(['admin']), async (req, res) => {
 const routeCache = new Map();
 const inFlightRequests = new Map(); // Add this line to prevent cache stampedes!
 const ROUTE_CACHE_TTL_MS = 30000;  // 30 seconds
-const ROUTE_MIN_MOVE_M   = 150;    // Re-fetch only if bus moved this far
+const ROUTE_MIN_MOVE_M = 150;    // Re-fetch only if bus moved this far
 
 function haversineMeters(lat1, lon1, lat2, lon2) {
   const R = 6371000;
@@ -2109,7 +2485,7 @@ app.get('/api/route/eta', async (req, res) => {
 
     // Return cached result if fresh AND bus hasn't moved significantly
     if (cached) {
-      const age   = now - cached.timestamp;
+      const age = now - cached.timestamp;
       const moved = haversineMeters(cached.busLat, cached.busLon, bLat, bLon);
       if (age < ROUTE_CACHE_TTL_MS && moved < ROUTE_MIN_MOVE_M) {
         return res.json({ success: true, ...cached.result, cached: true });
@@ -2121,9 +2497,9 @@ app.get('/api/route/eta', async (req, res) => {
       // Fallback: return haversine estimate so the UI still works
       const dist = haversineMeters(bLat, bLon, dLat, dLon);
       const fallback = {
-        road_distance_m:  dist * 1.25,
+        road_distance_m: dist * 1.25,
         road_distance_km: ((dist * 1.25) / 1000).toFixed(1),
-        duration_s:       (dist * 1.25) / (30 / 3.6),
+        duration_s: (dist * 1.25) / (30 / 3.6),
         source: 'haversine_fallback'
       };
       routeCache.set(cacheKey, { result: fallback, timestamp: now, busLat: bLat, busLon: bLon });
@@ -2157,7 +2533,7 @@ app.get('/api/route/eta', async (req, res) => {
       const summary = orsData?.features?.[0]?.properties?.summary;
 
       const road_distance_m = summary?.distance || segment?.distance || 0;
-      const duration_s      = summary?.duration  || segment?.duration  || 0;
+      const duration_s = summary?.duration || segment?.duration || 0;
 
       const result = {
         road_distance_m,
@@ -2171,7 +2547,7 @@ app.get('/api/route/eta', async (req, res) => {
     })();
 
     inFlightRequests.set(cacheKey, fetchPromise);
-    
+
     try {
       const result = await fetchPromise;
       res.json({ success: true, ...result, cached: false });
@@ -2183,14 +2559,14 @@ app.get('/api/route/eta', async (req, res) => {
     // Always return something so UI doesn't break
     const bLat = parseFloat(req.query.fromLat) || 0;
     const bLon = parseFloat(req.query.fromLon) || 0;
-    const dLat = parseFloat(req.query.toLat)   || 0;
-    const dLon = parseFloat(req.query.toLon)   || 0;
+    const dLat = parseFloat(req.query.toLat) || 0;
+    const dLon = parseFloat(req.query.toLon) || 0;
     const dist = haversineMeters(bLat, bLon, dLat, dLon);
     res.json({
       success: true,
-      road_distance_m:  dist * 1.25,
+      road_distance_m: dist * 1.25,
       road_distance_km: ((dist * 1.25) / 1000).toFixed(1),
-      duration_s:       (dist * 1.25) / (30 / 3.6),
+      duration_s: (dist * 1.25) / (30 / 3.6),
       source: 'haversine_fallback',
       cached: false
     });
@@ -2364,10 +2740,10 @@ app.get('/api/admin/eta-monitor', requireRole(['admin']), (req, res) => {
       bus.viewer_count = viewerCounts[bus.bus_id] || bus.viewer_count;
     }
 
-    const totalViewers    = busData.reduce((s, b) => s + b.viewer_count, 0);
-    const totalApiCalls   = busData.reduce((s, b) => s + b.api_call_count_session, 0);
-    const totalAvoided    = busData.reduce((s, b) => s + b.estimated_calls_avoided, 0);
-    const activeBuses     = busData.filter(b => b.poller_status === 'ACTIVE').length;
+    const totalViewers = busData.reduce((s, b) => s + b.viewer_count, 0);
+    const totalApiCalls = busData.reduce((s, b) => s + b.api_call_count_session, 0);
+    const totalAvoided = busData.reduce((s, b) => s + b.estimated_calls_avoided, 0);
+    const activeBuses = busData.filter(b => b.poller_status === 'ACTIVE').length;
 
     res.json({
       success: true,
@@ -2397,7 +2773,7 @@ app.get('/api/admin/eta-monitor', requireRole(['admin']), (req, res) => {
 async function initializeSuperAdminBootstrap() {
   const bootstrapUser = process.env.SUPER_ADMIN_BOOTSTRAP_USER;
   const bootstrapPass = process.env.SUPER_ADMIN_BOOTSTRAP_PASS;
-  
+
   if (!bootstrapUser || !bootstrapPass) {
     return;
   }
@@ -2501,6 +2877,7 @@ app.post('/api/institutions/resolve-code', resolveCodeLimiter, async (req, res) 
       return res.status(403).json({ ok: false, error: 'This institution is currently inactive or suspended.' });
     }
 
+    const institutionToken = signInstitutionContextToken(institution.id, false);
     return res.json({
       ok: true,
       institution: {
@@ -2508,11 +2885,80 @@ app.post('/api/institutions/resolve-code', resolveCodeLimiter, async (req, res) 
         name: institution.institution_name,
         code: institution.institution_code,
         type: institution.institution_type
-      }
+      },
+      institutionToken
     });
   } catch (err) {
     console.error('[resolve-code] Error:', err);
     res.status(500).json({ ok: false, error: 'Unable to verify access code. Please try again later.' });
+  }
+});
+
+// 1.1 PUBLIC INSTITUTIONAL PIN VERIFICATION (8-10 DIGIT PIN -> IDENTIFIES INSTITUTION)
+app.post('/api/institutions/verify-pin', resolveCodeLimiter, async (req, res) => {
+  try {
+    const { pin, institution_id } = req.body;
+    const validation = validateInstitutionalPin(pin);
+    if (!validation.valid) {
+      return res.status(400).json({ ok: false, error: validation.message });
+    }
+
+    const cleanPin = validation.pin;
+    const lookupHash = hashInstitutionalPinLookup(cleanPin);
+
+    const { data: pinRecord, error: pinErr } = await supabase
+      .from('institution_pins')
+      .select('id, institution_id, pin_bcrypt_hash, status')
+      .eq('pin_lookup_hash', lookupHash)
+      .maybeSingle();
+
+    if (pinErr) {
+      console.error('[verify-pin] DB Error:', pinErr);
+      return res.status(503).json({ ok: false, error: 'Database service unavailable. Ensure migrations are applied.' });
+    }
+
+    if (!pinRecord || pinRecord.status !== 'active') {
+      return res.status(401).json({ ok: false, error: 'Invalid or inactive Institutional PIN.' });
+    }
+
+    const validBcrypt = await bcrypt.compare(cleanPin, pinRecord.pin_bcrypt_hash);
+    if (!validBcrypt) {
+      return res.status(401).json({ ok: false, error: 'Invalid or inactive Institutional PIN.' });
+    }
+
+    if (institution_id && typeof institution_id === 'string' && pinRecord.institution_id !== institution_id) {
+      return res.status(401).json({ ok: false, error: 'Institutional PIN does not match the selected institution.' });
+    }
+
+    const { data: institution, error: instErr } = await supabase
+      .from('institutions')
+      .select('id, institution_name, institution_type, institution_code, status')
+      .eq('id', pinRecord.institution_id)
+      .maybeSingle();
+
+    if (instErr || !institution) {
+      return res.status(404).json({ ok: false, error: 'Associated institution not found.' });
+    }
+
+    if (institution.status !== 'active') {
+      return res.status(403).json({ ok: false, error: 'This institution is currently inactive or suspended.' });
+    }
+
+    const institutionToken = signInstitutionContextToken(institution.id, true);
+
+    return res.json({
+      ok: true,
+      institution: {
+        id: institution.id,
+        name: institution.institution_name,
+        code: institution.institution_code,
+        type: institution.institution_type
+      },
+      institutionToken
+    });
+  } catch (err) {
+    console.error('[verify-pin] Error:', err);
+    res.status(500).json({ ok: false, error: 'Unable to verify Institutional PIN.' });
   }
 });
 
@@ -2886,16 +3332,28 @@ app.get('/api/platform/dashboard-stats', requireSuperAdmin, async (req, res) => 
 // 4. PLATFORM SUPER ADMIN INSTITUTIONS LIST & REGISTRATION
 app.get('/api/platform/institutions', requireSuperAdmin, async (req, res) => {
   try {
-    const { data: institutions, error } = await supabase
-      .from('institutions')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const [instRes, codesRes, pinsRes] = await Promise.all([
+      supabase.from('institutions').select('*').order('created_at', { ascending: false }),
+      supabase.from('institution_access_codes').select('institution_id, status, created_at, rotated_at').eq('status', 'active'),
+      supabase.from('institution_pins').select('institution_id, status, updated_at').eq('status', 'active')
+    ]);
 
-    if (error) {
+    if (instRes.error) {
       return res.status(503).json({ error: 'Database service unavailable. Ensure migrations are applied.' });
     }
 
-    res.json({ success: true, institutions: institutions || [] });
+    const codeMap = {};
+    (codesRes.data || []).forEach(c => { codeMap[c.institution_id] = c; });
+    const pinMap = {};
+    (pinsRes.data || []).forEach(p => { pinMap[p.institution_id] = p; });
+
+    const enriched = (instRes.data || []).map(inst => ({
+      ...inst,
+      access_code: codeMap[inst.id] || { status: 'revoked' },
+      pin_status: pinMap[inst.id] ? { configured: true, updated_at: pinMap[inst.id].updated_at } : { configured: false }
+    }));
+
+    res.json({ success: true, institutions: enriched });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2907,6 +3365,7 @@ app.post('/api/platform/institutions', requireSuperAdmin, platformLimiter, async
       institution_name,
       institution_type = 'college',
       institution_code,
+      institutional_pin,
       address,
       district,
       state,
@@ -2918,6 +3377,25 @@ app.post('/api/platform/institutions', requireSuperAdmin, platformLimiter, async
 
     if (!institution_name || !institution_code) {
       return res.status(400).json({ error: 'Institution Name and Identifier Code are required.' });
+    }
+
+    const initialPin = institutional_pin !== undefined && institutional_pin !== null && String(institutional_pin).trim() !== ''
+      ? String(institutional_pin).trim()
+      : generateRandomEightDigitPin();
+
+    const pinCheck = validateInstitutionalPin(initialPin);
+    if (!pinCheck.valid) {
+      return res.status(400).json({ error: pinCheck.message });
+    }
+
+    const pinLookup = hashInstitutionalPinLookup(pinCheck.pin);
+    const { data: pinConflict } = await supabase
+      .from('institution_pins')
+      .select('id')
+      .eq('pin_lookup_hash', pinLookup)
+      .maybeSingle();
+    if (pinConflict) {
+      return res.status(409).json({ error: 'This Institutional PIN is already in use by another institution.' });
     }
 
     const cleanCode = institution_code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
@@ -2977,6 +3455,14 @@ app.post('/api/platform/institutions', requireSuperAdmin, platformLimiter, async
       return res.status(503).json({ error: 'Failed to record access code in database.' });
     }
 
+    await setInstitutionPinRecord({
+      institutionId: newInst.id,
+      pin: pinCheck.pin,
+      actorId: req.user.username,
+      actorType: 'super_admin',
+      req
+    });
+
     await logPlatformAudit(req.user.username, 'super_admin', 'INSTITUTION_REGISTERED', newInst.id, {
       name: newInst.institution_name,
       code: newInst.institution_code
@@ -2986,7 +3472,8 @@ app.post('/api/platform/institutions', requireSuperAdmin, platformLimiter, async
       success: true,
       institution: newInst,
       accessCode: plainAccessCode,
-      message: 'Institution registered successfully. Securely record this access code now; it will never be displayed again.'
+      institutionalPin: pinCheck.pin,
+      message: 'Institution registered successfully. Securely record the Access Code and Institutional PIN now.'
     });
   } catch (err) {
     console.error('[platform-register-inst] Error:', err);
@@ -3176,8 +3663,8 @@ app.post('/api/institution/access-code/rotate', requireRole(['admin']), platform
     if (instErr || !inst) return res.status(404).json({ error: 'Institution not found.' });
 
     if (!inst.allow_admin_code_rotation) {
-      return res.status(403).json({ 
-        error: 'Access code rotation by institution administrators is currently disabled. Please contact the platform developer.' 
+      return res.status(403).json({
+        error: 'Access code rotation by institution administrators is currently disabled. Please contact the platform developer.'
       });
     }
 
@@ -3234,10 +3721,369 @@ app.get('/api/institution/settings', requireRole(['admin']), async (req, res) =>
   }
 });
 
+// ============================================================================
+// 7. INSTITUTIONAL PIN & STAFF CREDENTIAL MANAGEMENT (SUPER ADMIN + ADMIN)
+// ============================================================================
+
+function generateRandomEightDigitPin() {
+  return String(crypto.randomInt(10000000, 99999999));
+}
+
+// SUPER ADMIN: Get Institutional PIN status for any institution
+app.get('/api/platform/institutions/:id/pin-status', requireSuperAdmin, async (req, res) => {
+  try {
+    const { data: pinRecord, error } = await supabase
+      .from('institution_pins')
+      .select('id, status, created_at, updated_at, updated_by')
+      .eq('institution_id', req.params.id)
+      .eq('status', 'active')
+      .maybeSingle();
+
+    if (error) return res.status(503).json({ error: 'Database service unavailable.' });
+
+    res.json({
+      success: true,
+      configured: Boolean(pinRecord),
+      updated_at: pinRecord?.updated_at || null,
+      updated_by: pinRecord?.updated_by || null
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SUPER ADMIN: Create, change, or reset Institutional PIN (8-10 digits) for any institution
+app.post('/api/platform/institutions/:id/pin', requireSuperAdmin, platformLimiter, async (req, res) => {
+  try {
+    const institutionId = req.params.id;
+    const { data: inst, error: instErr } = await supabase
+      .from('institutions')
+      .select('id, institution_name')
+      .eq('id', institutionId)
+      .maybeSingle();
+
+    if (instErr || !inst) return res.status(404).json({ error: 'Institution not found.' });
+
+    const plainPin = req.body.reset ? generateRandomEightDigitPin() : req.body.pin;
+    const result = await setInstitutionPinRecord({
+      institutionId,
+      pin: plainPin,
+      actorId: req.user.username,
+      actorType: 'super_admin',
+      req
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    res.json({
+      success: true,
+      generatedPin: req.body.reset ? plainPin : undefined,
+      message: 'Institutional PIN updated securely.'
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SUPER ADMIN: List Institutional Admins & Drivers for any institution (no secrets exposed)
+app.get('/api/platform/institutions/:id/staff', requireSuperAdmin, async (req, res) => {
+  try {
+    const instId = req.params.id;
+    const [adminsRes, driversRes] = await Promise.all([
+      supabase.from('admins').select('id, username, institution_id, created_at').eq('institution_id', instId),
+      supabase.from('drivers').select('id, username, assigned_bus, institution_id, created_at').eq('institution_id', instId)
+    ]);
+
+    res.json({
+      success: true,
+      admins: adminsRes.data || [],
+      drivers: driversRes.data || []
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SUPER ADMIN: Create or update Institutional Admin credentials/PIN for a specific institution
+app.post('/api/platform/institutions/:id/admins', requireSuperAdmin, platformLimiter, async (req, res) => {
+  try {
+    const instId = req.params.id;
+    const { username, password } = req.body;
+    if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Username and password/PIN are required.' });
+    }
+    if (username.trim().length < 2 || username.trim().length > 64) {
+      return res.status(400).json({ error: 'Username must be 2–64 characters.' });
+    }
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Admin password/PIN must be 6–128 characters.' });
+    }
+
+    const { data: inst } = await supabase.from('institutions').select('id').eq('id', instId).maybeSingle();
+    if (!inst) return res.status(404).json({ error: 'Institution not found.' });
+
+    const cleanUser = username.trim();
+    const password_hash = await bcrypt.hash(password, 12);
+
+    const { data: existing } = await supabase
+      .from('admins')
+      .select('id, token_version')
+      .eq('institution_id', instId)
+      .eq('username', cleanUser)
+      .maybeSingle();
+
+    if (existing) {
+      const { error: updErr } = await supabase
+        .from('admins')
+        .update({ password_hash, token_version: (existing.token_version || 1) + 1 })
+        .eq('id', existing.id);
+      if (updErr) return res.status(500).json({ error: updErr.message });
+    } else {
+      const { error: insErr } = await supabase
+        .from('admins')
+        .insert([{ username: cleanUser, password_hash, institution_id: instId, token_version: 1 }]);
+      if (insErr) return res.status(500).json({ error: insErr.message });
+    }
+
+    await logPlatformAudit(req.user.username, 'super_admin', 'INSTITUTION_ADMIN_CREDENTIAL_UPDATED', instId, { target_admin: cleanUser }, req);
+    res.json({ success: true, message: `Institutional Admin '${cleanUser}' credentials saved.` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SUPER ADMIN: Update or assign Driver credentials/PIN for a specific institution
+app.post('/api/platform/institutions/:id/drivers', requireSuperAdmin, platformLimiter, async (req, res) => {
+  try {
+    const instId = req.params.id;
+    const { username, password, assigned_bus } = req.body;
+    if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Username and password/PIN are required.' });
+    }
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Driver password/PIN must be 6–128 characters.' });
+    }
+
+    const { data: inst } = await supabase.from('institutions').select('id').eq('id', instId).maybeSingle();
+    if (!inst) return res.status(404).json({ error: 'Institution not found.' });
+
+    const cleanUser = username.trim();
+    const password_hash = await bcrypt.hash(password, 12);
+
+    const { data: existing } = await supabase
+      .from('drivers')
+      .select('id, token_version')
+      .eq('institution_id', instId)
+      .eq('username', cleanUser)
+      .maybeSingle();
+
+    if (existing) {
+      const updatePayload = { password_hash, token_version: (existing.token_version || 1) + 1 };
+      if (assigned_bus) updatePayload.assigned_bus = assigned_bus;
+      const { error: updErr } = await supabase.from('drivers').update(updatePayload).eq('id', existing.id);
+      if (updErr) return res.status(500).json({ error: updErr.message });
+    } else {
+      const { error: insErr } = await supabase
+        .from('drivers')
+        .insert([{ username: cleanUser, password_hash, assigned_bus: assigned_bus || null, institution_id: instId, token_version: 1 }]);
+      if (insErr) return res.status(500).json({ error: insErr.message });
+    }
+
+    await logPlatformAudit(req.user.username, 'super_admin', 'INSTITUTION_DRIVER_CREDENTIAL_UPDATED', instId, { target_driver: cleanUser }, req);
+    res.json({ success: true, message: `Driver '${cleanUser}' credentials saved.` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// INSTITUTION ADMIN: View own Institutional PIN status
+app.get('/api/institution/pin/status', requireRole(['admin']), async (req, res) => {
+  try {
+    const instId = req.user.institution_id;
+    const { data: pinRecord, error } = await supabase
+      .from('institution_pins')
+      .select('id, status, created_at, updated_at, updated_by')
+      .eq('institution_id', instId)
+      .eq('status', 'active')
+      .maybeSingle();
+
+    if (error) return res.status(503).json({ error: 'Database service unavailable.' });
+
+    res.json({
+      success: true,
+      configured: Boolean(pinRecord),
+      updated_at: pinRecord?.updated_at || null,
+      updated_by: pinRecord?.updated_by || null
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// INSTITUTION ADMIN: Change or reset OWN institution's Institutional PIN (8-10 digits)
+// Never permitted to specify or modify another institution's PIN.
+app.post('/api/institution/pin', requireRole(['admin']), platformLimiter, async (req, res) => {
+  try {
+    const instId = req.user.institution_id;
+    if (!instId) return res.status(403).json({ error: 'Admin has no institution assigned.' });
+
+    if (req.body.institution_id && req.body.institution_id !== instId) {
+      return res.status(403).json({ error: 'Forbidden: You can only manage your own institution PIN.' });
+    }
+
+    const plainPin = req.body.reset ? generateRandomEightDigitPin() : req.body.pin;
+    const result = await setInstitutionPinRecord({
+      institutionId: instId,
+      pin: plainPin,
+      actorId: req.user.username,
+      actorType: 'institution_admin',
+      req
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    res.json({
+      success: true,
+      generatedPin: req.body.reset ? plainPin : undefined,
+      message: 'Institutional PIN updated successfully.'
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// INSTITUTION ADMIN: List Admins in OWN institution
+app.get('/api/institution/admins', requireRole(['admin']), async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('admins')
+      .select('id, username, institution_id, created_at')
+      .eq('institution_id', req.user.institution_id);
+    if (error) return res.status(500).json({ error: error.message });
+    res.json({ success: true, admins: data || [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// INSTITUTION ADMIN: Update or create Admin PIN/password within OWN institution
+app.post('/api/institution/admins/pin', requireRole(['admin']), platformLimiter, async (req, res) => {
+  try {
+    const instId = req.user.institution_id;
+    const { username, password } = req.body;
+    if (req.body.institution_id && req.body.institution_id !== instId) {
+      return res.status(403).json({ error: 'Forbidden: Cross-institution admin modification is prohibited.' });
+    }
+    if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Username and password/PIN are required.' });
+    }
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Admin password/PIN must be 6–128 characters.' });
+    }
+
+    const cleanUser = username.trim();
+    const password_hash = await bcrypt.hash(password, 12);
+
+    const { data: existing } = await supabase
+      .from('admins')
+      .select('id, token_version')
+      .eq('institution_id', instId)
+      .eq('username', cleanUser)
+      .maybeSingle();
+
+    if (existing) {
+      const { error: updErr } = await supabase
+        .from('admins')
+        .update({ password_hash, token_version: (existing.token_version || 1) + 1 })
+        .eq('id', existing.id)
+        .eq('institution_id', instId);
+      if (updErr) return res.status(500).json({ error: updErr.message });
+    } else {
+      const { error: insErr } = await supabase
+        .from('admins')
+        .insert([{ username: cleanUser, password_hash, institution_id: instId, token_version: 1 }]);
+      if (insErr) return res.status(500).json({ error: insErr.message });
+    }
+
+    await logPlatformAudit(req.user.username, 'institution_admin', 'ADMIN_CREDENTIAL_UPDATED', instId, { target_admin: cleanUser }, req);
+    res.json({ success: true, message: `Admin credentials updated for '${cleanUser}'.` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// INSTITUTION ADMIN: List Drivers in OWN institution
+app.get('/api/institution/drivers', requireRole(['admin']), async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('drivers')
+      .select('id, username, assigned_bus, institution_id, created_at')
+      .eq('institution_id', req.user.institution_id);
+    if (error) return res.status(500).json({ error: error.message });
+    res.json({ success: true, drivers: data || [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// INSTITUTION ADMIN: Update Driver PIN/password within OWN institution
+app.post('/api/institution/drivers/pin', requireRole(['admin']), platformLimiter, async (req, res) => {
+  try {
+    const instId = req.user.institution_id;
+    const { username, password, assigned_bus } = req.body;
+    if (req.body.institution_id && req.body.institution_id !== instId) {
+      return res.status(403).json({ error: 'Forbidden: Cross-institution driver modification is prohibited.' });
+    }
+    if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Driver username and password/PIN are required.' });
+    }
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Driver password/PIN must be 6–128 characters.' });
+    }
+
+    const cleanUser = username.trim();
+    const password_hash = await bcrypt.hash(password, 12);
+
+    const { data: existing } = await supabase
+      .from('drivers')
+      .select('id, token_version')
+      .eq('institution_id', instId)
+      .eq('username', cleanUser)
+      .maybeSingle();
+
+    if (existing) {
+      const payload = { password_hash, token_version: (existing.token_version || 1) + 1 };
+      if (assigned_bus) payload.assigned_bus = assigned_bus;
+      const { error: updErr } = await supabase
+        .from('drivers')
+        .update(payload)
+        .eq('id', existing.id)
+        .eq('institution_id', instId);
+      if (updErr) return res.status(500).json({ error: updErr.message });
+    } else {
+      const { error: insErr } = await supabase
+        .from('drivers')
+        .insert([{ username: cleanUser, password_hash, assigned_bus: assigned_bus || null, institution_id: instId, token_version: 1 }]);
+      if (insErr) return res.status(500).json({ error: insErr.message });
+    }
+
+    await logPlatformAudit(req.user.username, 'institution_admin', 'DRIVER_CREDENTIAL_UPDATED', instId, { target_driver: cleanUser }, req);
+    res.json({ success: true, message: `Driver credentials updated for '${cleanUser}'.` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Expose utilities on app.locals for test suite verification
 app.locals.generateAccessCode = generateAccessCode;
 app.locals.hashAccessCode = hashAccessCode;
 app.locals.validateStrongPassword = validateStrongPassword;
+app.locals.validateInstitutionalPin = validateInstitutionalPin;
+app.locals.hashInstitutionalPinLookup = hashInstitutionalPinLookup;
 app.locals.generateTOTP = generateTOTP;
 app.locals.verifyTOTP = verifyTOTP;
 app.locals.base32Encode = base32Encode;
@@ -3260,6 +4106,9 @@ module.exports = {
   generateAccessCode,
   hashAccessCode,
   validateStrongPassword,
+  validateInstitutionalPin,
+  hashInstitutionalPinLookup,
+  hashInstitutionalPinBcrypt,
   generateTOTP,
   verifyTOTP,
   base32Encode,

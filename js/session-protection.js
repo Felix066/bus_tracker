@@ -46,11 +46,12 @@ function _clearStaffSessionsIfStudentContext() {
 
   // Clear admin session from student context
   const adminSession = (() => {
-    try { return JSON.parse(sessionStorage.getItem('adminSession')); } catch(e) { return null; }
+    try { return JSON.parse(sessionStorage.getItem('adminSession') || localStorage.getItem('wimb_admin_session')); } catch(e) { return null; }
   })();
   if (adminSession) {
     console.warn('[Auth] Stale adminSession found on student route — clearing it.');
     sessionStorage.removeItem('adminSession');
+    localStorage.removeItem('wimb_admin_session');
   }
 }
 
@@ -92,19 +93,32 @@ async function protectRoute(requiredRole) {
 
   // ── ADMIN ROUTE ──────────────────────────────────────────────────────────
   if (requiredRole === 'admin') {
-    const session = (() => {
+    let session = (() => {
       try { return JSON.parse(sessionStorage.getItem('adminSession')); } catch(e) { return null; }
     })();
+
+    // Restore valid admin session across tab/app reopen from persistent storage
+    if (!session) {
+      const persisted = (() => {
+        try { return JSON.parse(localStorage.getItem('wimb_admin_session')); } catch(e) { return null; }
+      })();
+      if (persisted && persisted.token && persisted.role === 'admin' && !_isTokenExpired(persisted.token)) {
+        session = persisted;
+        sessionStorage.setItem('adminSession', JSON.stringify(persisted));
+      }
+    }
 
     if (!session || !session.token || session.role !== 'admin') {
       console.warn('[Auth] No valid admin session. Redirecting to admin-login.');
       sessionStorage.removeItem('adminSession');
+      localStorage.removeItem('wimb_admin_session');
       window.location.replace('admin-login.html');
       return;
     }
     if (_isTokenExpired(session.token)) {
       console.warn('[Auth] Admin token expired. Redirecting.');
       sessionStorage.removeItem('adminSession');
+      localStorage.removeItem('wimb_admin_session');
       window.location.replace('admin-login.html');
       return;
     }
@@ -113,6 +127,7 @@ async function protectRoute(requiredRole) {
     if (result.valid === false) {
       console.warn('[Auth] Admin token rejected by backend:', result.reason, result.serverRole || '');
       sessionStorage.removeItem('adminSession');
+      localStorage.removeItem('wimb_admin_session');
       window.location.replace('admin-login.html');
       return;
     }

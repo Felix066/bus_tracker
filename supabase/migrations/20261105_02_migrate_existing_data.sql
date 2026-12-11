@@ -38,9 +38,9 @@ BEGIN
         'Angadical City, Chengannur',
         'Alappuzha',
         'Kerala',
-        'Campus Transport Officer',
-        'transport@providence.edu.in',
-        '+91 479 245 1084',
+        NULL,
+        NULL,
+        NULL,
         'active',
         true, -- Allow Providence College admin to rotate code if needed
         NOW(),
@@ -49,32 +49,35 @@ BEGIN
     ON CONFLICT (id) DO UPDATE SET
         institution_name = EXCLUDED.institution_name,
         institution_code = EXCLUDED.institution_code,
+        contact_person = CASE WHEN public.institutions.contact_person = 'Campus Transport Officer' THEN NULL ELSE public.institutions.contact_person END,
+        contact_email = CASE WHEN public.institutions.contact_email = 'transport@providence.edu.in' THEN NULL ELSE public.institutions.contact_email END,
+        contact_phone = CASE WHEN public.institutions.contact_phone = '+91 479 245 1084' THEN NULL ELSE public.institutions.contact_phone END,
         status = 'active';
 
-    -- 2. REVOKE ANY PREVIOUS STATIC/EXPOSED ACCESS CODES FOR PCE-001
-    UPDATE public.institution_access_codes 
-    SET status = 'revoked', revoked_at = NOW() 
-    WHERE institution_id = v_default_inst_id AND status = 'active';
-
-    -- 3. INSERT SECURE UNPREDICTABLE PLACEHOLDER (Pending rotation by Super Admin)
-    INSERT INTO public.institution_access_codes (
-        institution_id,
-        code_hash,
-        hash_key_version,
-        status,
-        created_at,
-        created_by,
-        metadata
-    ) VALUES (
-        v_default_inst_id,
-        v_initial_code_hash,
-        'v1',
-        'active',
-        NOW(),
-        'system_migration_secure_bootstrap',
-        '{"note": "Secure unguessable hash generated during migration. Must be rotated via Super Admin console to obtain initial plaintext."}'::jsonb
-    )
-    ON CONFLICT (code_hash) DO NOTHING;
+    -- 2. ONLY SEED INITIAL ACCESS CODE IF NO ACTIVE CODE EXISTS YET (Preserves live rotated codes)
+    IF NOT EXISTS (
+        SELECT 1 FROM public.institution_access_codes
+        WHERE institution_id = v_default_inst_id AND status = 'active'
+    ) THEN
+        INSERT INTO public.institution_access_codes (
+            institution_id,
+            code_hash,
+            hash_key_version,
+            status,
+            created_at,
+            created_by,
+            metadata
+        ) VALUES (
+            v_default_inst_id,
+            v_initial_code_hash,
+            'v1',
+            'active',
+            NOW(),
+            'system_migration_secure_bootstrap',
+            '{"note": "Secure unguessable hash generated during migration. Must be rotated via Super Admin console to obtain initial plaintext."}'::jsonb
+        )
+        ON CONFLICT (code_hash) DO NOTHING;
+    END IF;
 
     -- NOTE: Platform Super Admin accounts are initialized strictly via the secure
     -- one-time server bootstrap mechanism using environment variables (SUPER_ADMIN_BOOTSTRAP_USER / PASS),

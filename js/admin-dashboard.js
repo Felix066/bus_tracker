@@ -1226,8 +1226,163 @@ async function loadInstitutionData() {
         }
       }
     }
+    await Promise.all([loadInstitutionPinStatus(), loadInstitutionStaffCredentials()]);
   } catch (err) {
     console.warn('Could not load institution data:', err);
+  }
+}
+
+async function loadInstitutionPinStatus() {
+  const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
+  if (!token) return;
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/institution/pin/status`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const statusEl = document.getElementById('inst-pin-status');
+    const updEl = document.getElementById('inst-pin-updated');
+    if (statusEl) {
+      statusEl.textContent = data.configured ? 'Configured (Active)' : 'Not Set';
+      statusEl.style.color = data.configured ? '#15803d' : '#b45309';
+    }
+    if (updEl) {
+      updEl.textContent = data.updated_at ? `${new Date(data.updated_at).toLocaleDateString()} (${data.updated_by || 'admin'})` : '-';
+    }
+  } catch (e) {
+    console.warn('Could not load institutional PIN status:', e);
+  }
+}
+
+async function adminSaveInstitutionPin() {
+  const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
+  if (!token) return;
+  const inp = document.getElementById('inp-inst-new-pin');
+  const pin = (inp?.value || '').trim();
+  if (!/^\d{8,10}$/.test(pin)) {
+    return alert('Institutional PIN must be 8 to 10 numeric digits.');
+  }
+
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/institution/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ pin })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      return alert(data.error || 'Failed to update Institutional PIN.');
+    }
+    if (inp) inp.value = '';
+    await loadInstitutionPinStatus();
+    alert('Institutional PIN updated successfully.');
+  } catch (err) {
+    alert('Network error updating Institutional PIN.');
+  }
+}
+
+async function adminResetInstitutionPin() {
+  const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
+  if (!token) return;
+  if (!confirm('Reset Institutional PIN to a newly generated random 8-digit PIN?')) return;
+
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/institution/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ reset: true })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      return alert(data.error || 'Failed to reset Institutional PIN.');
+    }
+    await loadInstitutionPinStatus();
+    alert(`NEW INSTITUTIONAL PIN GENERATED:\n\n${data.generatedPin}\n\nPlease record this 8-digit PIN securely now.`);
+  } catch (err) {
+    alert('Network error resetting Institutional PIN.');
+  }
+}
+
+async function loadInstitutionStaffCredentials() {
+  const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
+  if (!token) return;
+  try {
+    const [adminsRes, driversRes] = await Promise.all([
+      fetch(`${BACKEND_URL}/api/institution/admins`, { headers: { 'Authorization': `Bearer ${token}` } }),
+      fetch(`${BACKEND_URL}/api/institution/drivers`, { headers: { 'Authorization': `Bearer ${token}` } })
+    ]);
+    if (adminsRes.ok) {
+      const aData = await adminsRes.json();
+      const el = document.getElementById('inst-admins-list');
+      if (el) {
+        const names = (aData.admins || []).map(a => a.username);
+        el.textContent = names.length ? `Active admins: ${names.join(', ')}` : 'No admins listed.';
+      }
+    }
+    if (driversRes.ok) {
+      const dData = await driversRes.json();
+      const el = document.getElementById('inst-drivers-list');
+      if (el) {
+        const names = (dData.drivers || []).map(d => d.assigned_bus ? `${d.username} (${d.assigned_bus})` : d.username);
+        el.textContent = names.length ? `Active drivers: ${names.join(', ')}` : 'No drivers listed.';
+      }
+    }
+  } catch (e) {
+    console.warn('Could not load staff credential lists:', e);
+  }
+}
+
+async function adminSaveAdminCredential() {
+  const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
+  if (!token) return;
+  const username = (document.getElementById('inp-staff-admin-user')?.value || '').trim();
+  const password = document.getElementById('inp-staff-admin-pass')?.value || '';
+  if (!username || password.length < 6) {
+    return alert('Admin username and password/PIN (min 6 chars) are required.');
+  }
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/institution/admins/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      return alert(data.error || 'Failed to save admin credential.');
+    }
+    document.getElementById('inp-staff-admin-pass').value = '';
+    await loadInstitutionStaffCredentials();
+    alert(data.message || 'Admin credential updated.');
+  } catch (err) {
+    alert('Network error saving admin credential.');
+  }
+}
+
+async function adminSaveDriverCredential() {
+  const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
+  if (!token) return;
+  const username = (document.getElementById('inp-staff-driver-user')?.value || '').trim();
+  const password = document.getElementById('inp-staff-driver-pass')?.value || '';
+  const assigned_bus = (document.getElementById('inp-staff-driver-bus')?.value || '').trim();
+  if (!username || password.length < 6) {
+    return alert('Driver username and password/PIN (min 6 chars) are required.');
+  }
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/institution/drivers/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ username, password, assigned_bus: assigned_bus || undefined })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      return alert(data.error || 'Failed to save driver credential.');
+    }
+    document.getElementById('inp-staff-driver-pass').value = '';
+    await loadInstitutionStaffCredentials();
+    alert(data.message || 'Driver credential updated.');
+  } catch (err) {
+    alert('Network error saving driver credential.');
   }
 }
 

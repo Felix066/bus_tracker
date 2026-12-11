@@ -15,32 +15,61 @@ let lastReverseGeocodeLat = null;
 let lastReverseGeocodeLon = null;
 let driverKalman = null;
 
-// Screen Wake Lock API
+// Screen Wake Lock API & Background GPS Resilience
 let wakeLock = null;
+const PENDING_GPS_STORAGE_KEY = 'wimb_pending_gps';
+let gpsFlushTimer = null;
+let gpsRetryBackoffMs = 3000;
+let isFlushingPendingGps = false;
 
 async function requestWakeLock() {
     try {
-        if ('wakeLock' in navigator) {
+        if ('wakeLock' in navigator && document.visibilityState === 'visible') {
             wakeLock = await navigator.wakeLock.request('screen');
+            wakeLock.addEventListener('release', () => {
+                wakeLock = null;
+            });
             console.log('Screen Wake Lock is active. Phone will not sleep.');
         }
     } catch (err) {
-        console.error('Wake Lock failed:', err);
+        console.warn('Wake Lock failed:', err && err.message ? err.message : err);
     }
 }
 
 function releaseWakeLock() {
     if (wakeLock !== null) {
-        wakeLock.release().then(() => {
-            wakeLock = null;
+        const currentLock = wakeLock;
+        wakeLock = null;
+        currentLock.release().then(() => {
             console.log('Screen Wake Lock released.');
-        });
+        }).catch(() => {});
+    }
+}
+
+function pingServiceWorkerKeepAlive() {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        try {
+            const channel = new MessageChannel();
+            navigator.serviceWorker.controller.postMessage({ type: 'KEEP_ALIVE' }, [channel.port2]);
+        } catch (e) {}
     }
 }
 
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && activeTripId) {
+    if (!activeTripId) return;
+    if (document.visibilityState === 'visible') {
         requestWakeLock();
+        flushPendingLocationUpdates();
+    } else {
+        // Tab switched or app minimized: do NOT stop GPS watch or end the active trip.
+        pingServiceWorkerKeepAlive();
+    }
+});
+
+window.addEventListener('online', () => {
+    gpsRetryBackoffMs = 3000;
+    if (activeTripId) {
+        flushPendingLocationUpdates();
     }
 });
 
@@ -146,16 +175,95 @@ function shouldSaveLocation(lat, lon) {
     return lastSavedLat === null;
 }
 
-// OPTIMIZATION 9 — Non-blocking Background Saves
+function getPendingLocationQueue() {
+    try {
+        const rawQueue = localStorage.getItem(PENDING_GPS_STORAGE_KEY);
+        const parsed = rawQueue ? JSON.parse(rawQueue) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function setPendingLocationQueue(queue) {
+    try {
+        // Cap queue to latest 20 points so battery/storage stays bounded during offline tunnels
+        const trimmed = queue.slice(-20);
+        if (trimmed.length === 0) {
+            localStorage.removeItem(PENDING_GPS_STORAGE_KEY);
+        } else {
+            localStorage.setItem(PENDING_GPS_STORAGE_KEY, JSON.stringify(trimmed));
+        }
+    } catch (e) {}
+}
+
+function queuePendingLocationUpdate(payload) {
+    const queue = getPendingLocationQueue();
+    queue.push({ ...payload, queuedAt: Date.now() });
+    setPendingLocationQueue(queue);
+    schedulePendingLocationFlush();
+}
+
+function schedulePendingLocationFlush() {
+    if (gpsFlushTimer) return;
+    const delay = gpsRetryBackoffMs;
+    gpsFlushTimer = setTimeout(() => {
+        gpsFlushTimer = null;
+        flushPendingLocationUpdates();
+    }, delay);
+}
+
+async function flushPendingLocationUpdates() {
+    if (isFlushingPendingGps || !navigator.onLine) return;
+    const queue = getPendingLocationQueue();
+    if (queue.length === 0) return;
+
+    isFlushingPendingGps = true;
+    try {
+        // Send latest queued update first to keep live map accurate without duplicate flood
+        const latest = queue[queue.length - 1];
+        const result = await submitLocationSecure(
+            latest.lat, latest.lon, latest.speed, latest.tripId, latest.busId, 'driver', latest.driverId
+        );
+        if (result && result.success) {
+            setPendingLocationQueue([]);
+            gpsRetryBackoffMs = 3000;
+        } else {
+            gpsRetryBackoffMs = Math.min(gpsRetryBackoffMs * 2, 30000);
+            schedulePendingLocationFlush();
+        }
+    } catch (err) {
+        gpsRetryBackoffMs = Math.min(gpsRetryBackoffMs * 2, 30000);
+        schedulePendingLocationFlush();
+    } finally {
+        isFlushingPendingGps = false;
+    }
+}
+
+// OPTIMIZATION 9 — Non-blocking Background Saves with Offline Queue
 function saveLocationBackground(tripId, busId, lat, lon, speed) {
     const driver = JSON.parse(localStorage.getItem('driverSession'));
     const driverId = driver ? driver.driverId : 'unknown';
-    
+
+    if (!navigator.onLine) {
+        queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId });
+        return;
+    }
+
     submitLocationSecure(lat, lon, speed, tripId, busId, 'driver', driverId)
       .then(result => {
-          if (!result.success) console.warn('Location submission failed:', result.error);
+          if (result && result.success) {
+              gpsRetryBackoffMs = 3000;
+              flushPendingLocationUpdates();
+          } else {
+              console.warn('Location submission failed, queueing for retry:', result && result.error);
+              queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId });
+          }
       })
-      .catch(err => console.error('Save error:', err));
+      .catch(err => {
+          console.error('Save error, queueing for retry:', err);
+          queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId });
+      });
 }
 
 
@@ -328,14 +436,26 @@ function startDriverGPS(tripId, busId, tripType) {
 
     forceFetchGPS();
     
+    // Clear any pre-existing GPS watch or timers to prevent duplicate loops
+    if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+    }
+    if (window.gpsRetryInterval) {
+        clearInterval(window.gpsRetryInterval);
+        window.gpsRetryInterval = null;
+    }
+
     // GPS Auto-Retry Mechanism for initial failures & network drops
-    if (window.gpsRetryInterval) clearInterval(window.gpsRetryInterval);
     window.gpsRetryInterval = setInterval(() => {
         const now = Date.now();
         // If we haven't received a location yet, or it's been > 15s since the last ping
         if (!lastTime || (now - lastTime) > 15000) {
             console.log("No recent GPS update, forcing fetch...");
             forceFetchGPS();
+        }
+        if (navigator.onLine) {
+            flushPendingLocationUpdates();
         }
     }, 10000); // Check every 10 seconds
 
@@ -574,6 +694,11 @@ async function endTrip() {
     localStorage.removeItem('activeTripId');
     localStorage.removeItem('activeBusId');
     localStorage.removeItem('activeTripType');
+    localStorage.removeItem(PENDING_GPS_STORAGE_KEY);
+    if (gpsFlushTimer) {
+        clearTimeout(gpsFlushTimer);
+        gpsFlushTimer = null;
+    }
     // DO NOT clear bustrack_last_location, so the map can instantly show a marker on next start
 
     releaseWakeLock(); // Release wake lock
@@ -594,17 +719,22 @@ async function endTrip() {
 // UPDATE 13 — Trip Recovery After Page Refresh
 async function recoverActiveTrip() {
     const session = JSON.parse(localStorage.getItem('driverSession'));
-    if (!session) return;
+    if (!session || !session.token) return;
 
-    const { data: tripsRes } = await supabase
-        .from('trips')
-        .select('id, bus_id, trip_type, started_at, current_stop_index')
-        .eq('driver_id', session.driverId)
-        .eq('status', 'active')
-        .order('started_at', { ascending: false })
-        .limit(1);
-
-    const trip = tripsRes && tripsRes.length > 0 ? tripsRes[0] : null;
+    let trip = null;
+    try {
+        const res = await fetch(`${BACKEND_URL}/api/trip/active/me`, {
+            headers: { 'Authorization': `Bearer ${session.token}` }
+        });
+        if (res.ok) {
+            const payload = await res.json();
+            trip = payload && payload.trip ? payload.trip : null;
+        } else if (res.status === 401 || res.status === 403) {
+            return;
+        }
+    } catch (err) {
+        console.warn('Recover active trip network fallback failed:', err);
+    }
 
     if (!trip) return; // No active trip to recover
 

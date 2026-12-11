@@ -19,12 +19,15 @@ async function loadStudentDashboard() {
   try {
     let institutionId = null;
     try {
-      const stored = sessionStorage.getItem('current_institution');
+      const stored = sessionStorage.getItem('current_institution') || localStorage.getItem('wimb_institution');
       if (stored) {
+        if (!sessionStorage.getItem('current_institution')) {
+          sessionStorage.setItem('current_institution', stored);
+        }
         const inst = JSON.parse(stored);
         if (inst && inst.id) institutionId = inst.id;
       }
-    } catch (e) {}
+    } catch (e) { }
 
     const queryUrl = institutionId
       ? `${BACKEND_URL}/api/public/buses?institution_id=${encodeURIComponent(institutionId)}`
@@ -61,15 +64,15 @@ function renderBusCards() {
 
   busesData.forEach(bus => {
     const busNorm = normalizeBusId(bus.id);
-    
+
     // Sort sessions by last_seen to get the most recent one
     const sessionsForBus = driverSessions
       .filter(s => normalizeBusId(s.bus_id) === busNorm)
       .sort((a, b) => new Date(b.last_seen) - new Date(a.last_seen));
     const session = sessionsForBus.length > 0 ? sessionsForBus[0] : null;
-    
+
     const hasActiveTrip = activeTripsData.some(t => normalizeBusId(t.bus_id) === busNorm);
-    
+
     // Bus is only "Online" to the student if the driver is connected AND has an active trip running
     let isOnline = session && session.is_online && hasActiveTrip;
     let lastSeenStr = 'Never active';
@@ -77,29 +80,29 @@ function renderBusCards() {
     if (session && session.last_seen) {
       const timeDiffMs = new Date() - new Date(session.last_seen);
       const mins = Math.round(timeDiffMs / 60000);
-      
+
       // Safety check: if heartbeat is older than 90 seconds, force offline in UI
       if (timeDiffMs > 90000) {
-          isOnline = false;
+        isOnline = false;
       }
-      
+
       // If they are connected but just don't have an active trip, we can still show their last connection
       if (session.is_online && timeDiffMs <= 90000 && !hasActiveTrip) {
-          lastSeenStr = 'Connected - Idle (No active trip)';
+        lastSeenStr = 'Connected - Idle (No active trip)';
       } else {
-          let formattedTime = '';
-          const hours = Math.floor(mins / 60);
-          const days = Math.floor(hours / 24);
-          const months = Math.floor(days / 30);
-          const years = Math.floor(days / 365);
-          
-          if (years > 0) formattedTime = `${years} year${years > 1 ? 's' : ''} ago`;
-          else if (months > 0) formattedTime = `${months} month${months > 1 ? 's' : ''} ago`;
-          else if (days > 0) formattedTime = `${days} day${days > 1 ? 's' : ''} ago`;
-          else if (hours > 0) formattedTime = `${hours} hour${hours > 1 ? 's' : ''} ago`;
-          else formattedTime = `${mins} min${mins !== 1 ? 's' : ''} ago`;
+        let formattedTime = '';
+        const hours = Math.floor(mins / 60);
+        const days = Math.floor(hours / 24);
+        const months = Math.floor(days / 30);
+        const years = Math.floor(days / 365);
 
-          lastSeenStr = isOnline ? 'Active Now' : `Last active: ${formattedTime}`;
+        if (years > 0) formattedTime = `${years} year${years > 1 ? 's' : ''} ago`;
+        else if (months > 0) formattedTime = `${months} month${months > 1 ? 's' : ''} ago`;
+        else if (days > 0) formattedTime = `${days} day${days > 1 ? 's' : ''} ago`;
+        else if (hours > 0) formattedTime = `${hours} hour${hours > 1 ? 's' : ''} ago`;
+        else formattedTime = `${mins} min${mins !== 1 ? 's' : ''} ago`;
+
+        lastSeenStr = isOnline ? 'Active Now' : `Last active: ${formattedTime}`;
       }
     }
 
@@ -115,9 +118,9 @@ function renderBusCards() {
     card.style.color = '#ffffff';
     card.style.border = isOnline ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid #333333';
     if (isOnline) {
-        card.style.boxShadow = '0 8px 32px rgba(16, 185, 129, 0.1)';
+      card.style.boxShadow = '0 8px 32px rgba(16, 185, 129, 0.1)';
     }
-    
+
     card.innerHTML = `
       <div class="bus-photo-container" style="height: 140px; position: relative; background: #2a2a2a; display:flex; align-items:center; justify-content:center; font-size:32px; color:#555;">
         <i class="fas fa-bus bus-icon"></i>
@@ -146,60 +149,60 @@ function renderBusCards() {
     `;
 
     if (bus.bus_photo_url) {
-        // Strip out single quotes or double quotes to prevent CSS injection via url()
-        const safeUrl = bus.bus_photo_url.replace(/['"]/g, '');
-        card.querySelector('.bus-photo-container').style.backgroundImage = `url('${encodeURI(safeUrl)}')`;
-        card.querySelector('.bus-photo-container').style.backgroundPosition = 'center';
-        card.querySelector('.bus-photo-container').style.backgroundSize = 'cover';
-        card.querySelector('.bus-icon').style.display = 'none';
+      // Strip out single quotes or double quotes to prevent CSS injection via url()
+      const safeUrl = bus.bus_photo_url.replace(/['"]/g, '');
+      card.querySelector('.bus-photo-container').style.backgroundImage = `url('${encodeURI(safeUrl)}')`;
+      card.querySelector('.bus-photo-container').style.backgroundPosition = 'center';
+      card.querySelector('.bus-photo-container').style.backgroundSize = 'cover';
+      card.querySelector('.bus-icon').style.display = 'none';
     }
-    
+
     const badge = card.querySelector('.status-badge');
     badge.style.background = isOnline ? 'rgba(16,185,129,0.9)' : 'rgba(239,68,68,0.9)';
     badge.textContent = isOnline ? 'ONLINE' : 'OFFLINE';
-    
+
     card.querySelector('.bus-id-val').textContent = bus.id;
     card.querySelector('.route-name-val').textContent = bus.route_name || 'No route assigned';
-    
+
     if (bus.driver_photo_url) {
-        const safeDriverUrl = bus.driver_photo_url.replace(/['"]/g, '');
-        card.querySelector('.driver-photo-container').style.backgroundImage = `url('${encodeURI(safeDriverUrl)}')`;
-        card.querySelector('.driver-photo-container').style.backgroundPosition = 'center';
-        card.querySelector('.driver-photo-container').style.backgroundSize = 'cover';
-        card.querySelector('.driver-icon').style.display = 'none';
+      const safeDriverUrl = bus.driver_photo_url.replace(/['"]/g, '');
+      card.querySelector('.driver-photo-container').style.backgroundImage = `url('${encodeURI(safeDriverUrl)}')`;
+      card.querySelector('.driver-photo-container').style.backgroundPosition = 'center';
+      card.querySelector('.driver-photo-container').style.backgroundSize = 'cover';
+      card.querySelector('.driver-icon').style.display = 'none';
     }
-    
+
     card.querySelector('.driver-name-val').textContent = bus.driver_name || (session && session.driver_name) || 'No Driver';
     card.querySelector('.last-seen-val').textContent = lastSeenStr;
-    
+
     if (bus.driver_phone) {
-        const callBtn = document.createElement('a');
-        callBtn.href = `tel:${bus.driver_phone.replace(/\s+/g,'')}`;
-        callBtn.style.background = '#10b981';
-        callBtn.style.color = 'white';
-        callBtn.style.padding = '6px 12px';
-        callBtn.style.borderRadius = '8px';
-        callBtn.style.textDecoration = 'none';
-        callBtn.style.fontSize = '12px';
-        callBtn.style.fontWeight = '600';
-        callBtn.style.display = 'flex';
-        callBtn.style.alignItems = 'center';
-        callBtn.style.gap = '6px';
-        callBtn.innerHTML = '<i class="fas fa-phone"></i> Call Driver';
-        card.querySelector('.call-btn-container').appendChild(callBtn);
+      const callBtn = document.createElement('a');
+      callBtn.href = `tel:${bus.driver_phone.replace(/\s+/g, '')}`;
+      callBtn.style.background = '#10b981';
+      callBtn.style.color = 'white';
+      callBtn.style.padding = '6px 12px';
+      callBtn.style.borderRadius = '8px';
+      callBtn.style.textDecoration = 'none';
+      callBtn.style.fontSize = '12px';
+      callBtn.style.fontWeight = '600';
+      callBtn.style.display = 'flex';
+      callBtn.style.alignItems = 'center';
+      callBtn.style.gap = '6px';
+      callBtn.innerHTML = '<i class="fas fa-phone"></i> Call Driver';
+      card.querySelector('.call-btn-container').appendChild(callBtn);
     }
-    
+
     const trackBtn = card.querySelector('.track-btn');
     trackBtn.style.background = isOnline ? '#10b981' : '#2a2a2a';
     trackBtn.style.color = isOnline ? '#ffffff' : '#888888';
     trackBtn.style.cursor = isOnline ? 'pointer' : 'default';
     if (!isOnline) trackBtn.classList.add('disabled');
     trackBtn.innerHTML = isOnline ? '<i class="fas fa-map-marker-alt"></i> Track Live Location' : '<i class="fas fa-bed"></i> Currently Offline';
-    
+
     if (isOnline) {
-        trackBtn.addEventListener('click', () => handleTrackClick(bus.id, isOnline));
-        trackBtn.addEventListener('mouseover', () => trackBtn.style.background = '#059669');
-        trackBtn.addEventListener('mouseout', () => trackBtn.style.background = '#10b981');
+      trackBtn.addEventListener('click', () => handleTrackClick(bus.id, isOnline));
+      trackBtn.addEventListener('mouseover', () => trackBtn.style.background = '#059669');
+      trackBtn.addEventListener('mouseout', () => trackBtn.style.background = '#10b981');
     }
     container.appendChild(card);
   });
@@ -224,7 +227,7 @@ function subscribeToStudentSync() {
 document.addEventListener('DOMContentLoaded', () => {
   loadStudentDashboard();
   subscribeToStudentSync();
-  
+
   // Hard refresh the tab every 30 seconds as requested
   setInterval(() => {
     window.location.reload();

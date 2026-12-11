@@ -308,11 +308,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
+function _getActiveInstitutionId() {
+    try {
+        const raw = sessionStorage.getItem('current_institution') || localStorage.getItem('wimb_institution');
+        return raw ? (JSON.parse(raw).id || null) : null;
+    } catch (e) {
+        return null;
+    }
+}
+
 function subscribeToLiveUpdates() {
     if (!window.supabase) {
         console.warn('[Realtime] Supabase not available — relying on 3s polling fallback.');
         return;
     }
+    const instId = _getActiveInstitutionId();
     supabase.channel(`bus-${busId}-live`)
         .on('postgres_changes', {
             event: '*', // Listen to INSERT and UPDATE since we are using UPSERT
@@ -320,6 +330,7 @@ function subscribeToLiveUpdates() {
             table: 'current_bus_locations'
         }, (payload) => {
             if (payload.new) {
+                if (instId && payload.new.institution_id && payload.new.institution_id !== instId) return;
                 const payloadBusId = (payload.new.bus_id || '').replace(/\s+/g, '').toLowerCase();
                 const expectedBusId = busId.replace(/\s+/g, '').toLowerCase();
                 if (payloadBusId === expectedBusId) {
@@ -344,6 +355,7 @@ function subscribeToLiveUpdates() {
             table: 'driver_sessions'
         }, (payload) => {
             if (payload.new) {
+                if (instId && payload.new.institution_id && payload.new.institution_id !== instId) return;
                 const payloadBusId = (payload.new.bus_id || '').replace(/\s+/g, '').toLowerCase();
                 const expectedBusId = busId.replace(/\s+/g, '').toLowerCase();
                 if (payloadBusId === expectedBusId) {
@@ -360,7 +372,7 @@ function subscribeToLiveUpdates() {
             schema: 'public',
             table: 'trips'
         }, (payload) => {
-            if (payload.new && (payload.new.id === activeTripId || (payload.new.bus_id && busId && payload.new.bus_id.replace(/\s+/g, '').toLowerCase() === busId.replace(/\s+/g, '').toLowerCase()))) {
+            if (payload.new && (!instId || !payload.new.institution_id || payload.new.institution_id === instId) && (payload.new.id === activeTripId || (payload.new.bus_id && busId && payload.new.bus_id.replace(/\s+/g, '').toLowerCase() === busId.replace(/\s+/g, '').toLowerCase()))) {
                 if (payload.new.status === 'completed' || payload.new.status === 'cancelled') {
                     handleTripEnded();
                 }
@@ -372,9 +384,9 @@ function subscribeToLiveUpdates() {
     // This guarantees instant updates even if Supabase Realtime is not enabled for these tables
     setInterval(async () => {
         try {
-            const queryUrl = activeTripId 
-                ? `${BACKEND_URL}/api/public/bus-status/${busId}?trip_id=${activeTripId}`
-                : `${BACKEND_URL}/api/public/bus-status/${busId}`;
+            const instParam = instId ? `institution_id=${encodeURIComponent(instId)}` : '';
+            const statusParams = [activeTripId ? `trip_id=${encodeURIComponent(activeTripId)}` : '', instParam].filter(Boolean).join('&');
+            const queryUrl = `${BACKEND_URL}/api/public/bus-status/${encodeURIComponent(busId)}${statusParams ? '?' + statusParams : ''}`;
             const res = await fetch(queryUrl);
             if (res.ok) {
                 const data = await res.json();
@@ -387,7 +399,8 @@ function subscribeToLiveUpdates() {
             }
             
             // 2. Fetch live location as fallback for Realtime (active trips only)
-            const locRes = activeTripId ? await fetch(`${BACKEND_URL}/api/location/bus/${encodeURIComponent(busId)}`) : null;
+            const locUrl = `${BACKEND_URL}/api/location/bus/${encodeURIComponent(busId)}${instParam ? '?' + instParam : ''}`;
+            const locRes = activeTripId ? await fetch(locUrl) : null;
             if (locRes && locRes.ok) {
                 const locData = await locRes.json();
                 if (locData.success && locData.location) {

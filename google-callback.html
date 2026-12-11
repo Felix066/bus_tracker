@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <script src="js/storage-encrypt.js"></script>
 
@@ -9,7 +10,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
     body {
       font-family: 'Inter', sans-serif;
       background: #f8fafc;
@@ -19,15 +25,17 @@
       min-height: 100vh;
       min-height: 100dvh;
     }
+
     .auth-card {
       background: white;
       border-radius: 24px;
       padding: 48px 40px;
       text-align: center;
-      box-shadow: 0 20px 60px -10px rgba(15,23,42,0.12);
+      box-shadow: 0 20px 60px -10px rgba(15, 23, 42, 0.12);
       max-width: 380px;
       width: 90%;
     }
+
     .spinner {
       width: 48px;
       height: 48px;
@@ -37,11 +45,35 @@
       animation: spin 0.8s linear infinite;
       margin: 0 auto 24px;
     }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 8px; }
-    p { font-size: 14px; color: #64748b; font-weight: 500; line-height: 1.6; }
-    .error-card { display: none; }
-    .error-card h1 { color: #dc2626; }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    h1 {
+      font-size: 22px;
+      font-weight: 800;
+      color: #0f172a;
+      margin-bottom: 8px;
+    }
+
+    p {
+      font-size: 14px;
+      color: #64748b;
+      font-weight: 500;
+      line-height: 1.6;
+    }
+
+    .error-card {
+      display: none;
+    }
+
+    .error-card h1 {
+      color: #dc2626;
+    }
+
     .retry-btn {
       display: inline-block;
       margin-top: 20px;
@@ -54,9 +86,13 @@
       text-decoration: none;
       transition: background 0.2s;
     }
-    .retry-btn:hover { background: #1d4ed8; }
+
+    .retry-btn:hover {
+      background: #1d4ed8;
+    }
   </style>
 </head>
+
 <body>
   <div class="auth-card" id="loading-card">
     <div class="spinner"></div>
@@ -91,17 +127,27 @@
     }
 
     // GIS calls this function after a successful redirect sign-in
-    window.handleGoogleCallback = async function(response) {
+    window.handleGoogleCallback = async function (response) {
       if (!response || !response.credential) {
         showError('No credential received from Google. Please try again.');
         return;
       }
 
       try {
+        let instCtx = null;
+        try {
+          const rawInst = sessionStorage.getItem('current_institution') || localStorage.getItem('wimb_institution');
+          if (rawInst) instCtx = JSON.parse(rawInst);
+        } catch (e) {}
+
         const res = await fetch(`${BACKEND_URL}/api/auth/google`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: response.credential })
+          body: JSON.stringify({
+            token: response.credential,
+            institution_id: instCtx?.id || null,
+            institution_token: instCtx?.institutionToken || null
+          })
         });
 
         const data = await res.json();
@@ -116,6 +162,7 @@
           email: data.user.email,
           name: data.user.name || data.user.email,
           role: data.role,
+          institution_id: data.institution_id || instCtx?.id || null,
           token: data.token
         }));
 
@@ -130,7 +177,7 @@
 
     // Fix login_uri for localhost — ensures the GIS library uses the correct
     // callback URL when running on a local dev server.
-    (function() {
+    (function () {
       const h = window.location.hostname;
       if (h === 'localhost' || h === '127.0.0.1' || h === '') {
         const el = document.getElementById('g_id_onload');
@@ -147,10 +194,9 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 
   <!-- GIS configuration div for the redirect callback -->
-  <div id="g_id_onload"
-       data-client_id="47792284104-7dncvdit6ilh47snjfm8anekv3jvavko.apps.googleusercontent.com"
-       data-callback="handleGoogleCallback"
-       data-auto_prompt="false">
+  <div id="g_id_onload" data-client_id="47792284104-7dncvdit6ilh47snjfm8anekv3jvavko.apps.googleusercontent.com"
+    data-callback="handleGoogleCallback" data-auto_prompt="false">
   </div>
 </body>
+
 </html>

@@ -1,10 +1,10 @@
-async function handleDriverLogin(username, password) {
+async function handleDriverLogin(username, password, institution_id = null, institution_token = null) {
   try {
-    // Authenticate Driver via secure backend API
+    // Authenticate Driver via secure backend API (scoped to institution)
     const driverRes = await fetch(`${BACKEND_URL}/api/auth/login-driver`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password, institution_id, institution_token })
     });
     
     let driverData;
@@ -26,6 +26,9 @@ async function handleDriverLogin(username, password) {
       driverId: driverData.driver.id, // Use actual UUID, not username
       assignedBus: driverData.driver.assignedBus,
       username: driverData.driver.username,
+      institution_id: driverData.institution_id || institution_id || null,
+      institutionName: driverData.institution_name || null,
+      institutionCode: driverData.institution_code || null,
       token: driverData.token
     };
 

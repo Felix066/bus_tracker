@@ -65,7 +65,7 @@
   <!-- SCREEN OFF WARNING — shown only while a trip is active -->
   <div class="screen-off-warning" id="screen-off-warning">
     <i class="fas fa-lock" style="font-size:16px; color:#d97706;"></i>
-    <span>⚠️ <strong>Do not lock your screen</strong> — GPS tracking will pause if the screen turns off. The app keeps your screen awake automatically.</span>
+    <span>⚠️ <strong>Keep app open or minimized</strong> — GPS continues across tab switches/minimize where your browser permits and queues offline updates, but locking the screen or closing/force-stopping the browser/PWA stops web JS tracking.</span>
   </div>
 
   <!-- MAP -->
@@ -422,7 +422,7 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// Maintain heartbeat for online status
+// Maintain heartbeat for online status across foreground/tab switches and reconnects
 (function() {
   const driverSession = JSON.parse(localStorage.getItem('driverSession'));
   const activeBus = driverSession ? (driverSession.assignedBus || driverSession.busId) : null;
@@ -435,11 +435,18 @@ if ('serviceWorker' in navigator) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
           body: JSON.stringify({ bus_id: activeBus })
-        });
+        }).catch(() => {});
       }
     };
 
-    // Run immediately, then every 30 seconds to be more responsive
+    window.addEventListener('online', sendHeartbeat);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    });
+
+    // Run immediately, then every 30 seconds
     sendHeartbeat();
     setInterval(sendHeartbeat, 30000);
   }

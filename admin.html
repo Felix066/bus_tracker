@@ -15,9 +15,17 @@
         for (let name of names) caches.delete(name);
       });
     }
-    const adminSession = (() => {
+    let adminSession = (() => {
       try { return JSON.parse(sessionStorage.getItem('adminSession')); } catch(e) { return null; }
     })();
+    if (!adminSession) {
+      adminSession = (() => {
+        try { return JSON.parse(localStorage.getItem('wimb_admin_session')); } catch(e) { return null; }
+      })();
+      if (adminSession && adminSession.token) {
+        sessionStorage.setItem('adminSession', JSON.stringify(adminSession));
+      }
+    }
     if (adminSession && adminSession.token) {
       window.location.replace("admin-dashboard.html?nocache=" + new Date().getTime());
     } else {
