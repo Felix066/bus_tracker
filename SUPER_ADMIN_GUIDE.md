@@ -21,22 +21,22 @@ It provides centralized governance over:
 ## 2. Secure Super Admin Authentication
 
 ### 2.1 Login Portal
-- **URL:** `/super-admin-login.html`
-- **Discreet Navigation:** Click the `"Platform Super Admin Portal"` link located in the footer of `index.html`.
+- **Direct URL:** `/super-admin-login.html` (intentionally omitted from the public landing page `index.html` for security separation).
+- **2FA Support:** Optional RFC 6238 TOTP Two-Factor Authentication (configurable under the **Security & MFA** tab).
 
 ### 2.2 Bootstrap Developer Account Setup
-The application features a secure bootstrap authentication mechanism:
-1. When deploying to Render or staging, set the following environment variables:
+The application uses a one-time startup bootstrap mechanism controlled via environment variables (`count === 0` in `platform_admins`):
+1. When deploying to Render or staging, configure:
    ```bash
    SUPER_ADMIN_BOOTSTRAP_USER=superadmin
    SUPER_ADMIN_BOOTSTRAP_PASS=YourComplexPasswordAtLeast16Chars2026!
    ```
-2. When the SQL migration `20261105_02_migrate_existing_data.sql` is executed in Supabase, the default `platform_admins` record is created with a bcrypt password hash.
+2. On server startup, if `platform_admins` is empty, `initializeSuperAdminBootstrap()` hashes the strong password with bcrypt and creates the initial `super_admin` record cleanly with zero credentials stored in SQL files.
 3. The platform issues a signed JWT containing:
    ```json
    {
      "user_id": "<uuid>",
-     "username": "superadmin",
+     "username": "<username>",
      "role": "super_admin",
      "exp": "<8 hours>"
    }
@@ -76,11 +76,16 @@ The application features a secure bootstrap authentication mechanism:
 5. Click **"Copy Access Code"** and save it into a secure corporate password vault (e.g. 1Password / Bitwarden).
 6. Securely communicate the code to the campus transit coordinator.
 
-### 3.2 Rotating an Institution's Access Code
+### 3.2 Managing Institutional PINs & Staff Credentials (`Shield` Icon)
+1. Under **Actions**, click the **Manage Institutional PIN & Staff** shield button on any institution row.
+2. **Institutional PIN (8–10 Digits):** Set a custom 8–10 digit PIN or click **Reset Random**. Uniqueness across institutions is enforced in PostgreSQL.
+3. **Institutional Admin & Driver Credentials:** Add or rotate credentials/PINs scoped specifically to that institution (updating a password automatically increments `token_version` to revoke prior JWTs without impacting other institutions or roles).
+
+### 3.3 Rotating an Institution's Access Code
 1. Locate the institution in the management table.
-2. Under **Actions**, click the **Rotate Code** icon (`<i class="fas fa-arrows-rotate"></i>`).
+2. Under **Actions**, click the **Rotate Access Code** button.
 3. Confirm the prompt warning that the old code will be invalidated immediately.
-4. The One-Time Reveal Modal displays the new code.
+4. The One-Time Reveal Modal displays the new `WIMB-...` code.
 
 ### 3.3 Temporarily Deactivating an Institution
 1. Under **Actions**, click the **Pause/Play** icon (`<i class="fas fa-pause"></i>`).

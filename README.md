@@ -44,6 +44,10 @@ Unlike traditional GPS demonstrations, BusTrack incorporates location filtering,
 
 ✅ Security Hardened APIs
 
+✅ Multi-Institution Tenancy (WIMB Codes & 8–10 Digit Institutional PINs)
+
+✅ Super Admin Portal with TOTP 2FA & Audit Logging
+
 ---
 
 # 🎯 Problem Statement
@@ -119,30 +123,28 @@ This reduces sudden jumps and improves perceived location accuracy.
 
 ---
 
-# 🔒 Security Architecture
+# 🔒 Security & Multi-Tenant Architecture
 
-Security was implemented as a primary design objective.
+Security and strict institution isolation are core design pillars ([Terms & Privacy](privacy-policy.html)):
 
-### Authentication
+### Authentication & Institution Identification
 
-* JWT Authentication
-* Secure Session Management
-* Protected Routes
-* Token Validation
+* Multi-Institution WIMB Access Codes (128-bit CSPRNG, HMAC-SHA-256)
+* Dedicated 8–10 Digit Institutional PINs (HMAC blind index + Bcrypt)
+* Persistent Role Sessions with `token_version` Server-Side Invalidation
+* RFC 6238 TOTP Two-Factor Authentication for Platform Super Admins
 
-### Authorization
+### Authorization & Tenant Isolation
 
-* Role-Based Access Control (RBAC)
-* Student Access Controls
-* Driver Access Controls
-* Administrator Privileges
+* Role-Based Access Control (Student/Faculty, Driver, Institutional Admin, Super Admin)
+* Isolated Super Admin Route (`/super-admin-login.html`, omitted from landing page)
+* Composite `(institution_id, username)` Account Constraints (supports duplicate usernames across institutions)
 
 ### Data Security
 
-* Supabase Row Level Security (RLS)
-* Password Hashing using Bcrypt
-* API Rate Limiting
-* Helmet Security Middleware
+* Strict Supabase Row Level Security (RLS) Partitioned by `institution_id`
+* Bcrypt & HMAC-SHA-256 Credential Hashing
+* API Rate Limiting & Helmet CSP / Security Headers
 
 These measures ensure users only access resources relevant to their assigned role.
 
@@ -310,28 +312,25 @@ BusTrack
 
 ---
 
-# 📸 Screenshots
+# 🔮 Future Enhancements
 
-Add screenshots of:
-
-* Login Page
-* Student Dashboard
-* Driver Dashboard
-* Admin Dashboard
-* Live Map Tracking
-* Route Visualization
+* Native Android Background Location Wrapper (Capacitor Foreground Service for post-termination tracking)
+* Web Push Proximity Notifications
+* Predictive Route & Traffic Optimization
 
 ---
 
-# 🔮 Future Enhancements
+# 📜 Legal & Documentation
 
-* Push Notifications
-* Estimated Time of Arrival (ETA)
-* Geofencing
-* Analytics Dashboard
-* Driver Performance Metrics
-* Predictive Route Optimization
-* AI-Powered Traffic Insights
+* [Terms & Conditions & Privacy Policy](privacy-policy.html)
+* [Multi-Tenant Architecture](MULTI_TENANT_ARCHITECTURE.md)
+* [Database Migration Guide](DATABASE_MIGRATION_GUIDE.md)
+* [Deployment Guide](DEPLOYMENT_GUIDE.md)
+* [Security Test Report](SECURITY_TEST_REPORT.md)
+
+---
+
+# 📸 Screenshots
 
 ---
 

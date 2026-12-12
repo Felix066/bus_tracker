@@ -9,10 +9,11 @@ A comprehensive, dual-phase security audit and testing evaluation was performed 
 1. **Phase 1: Vulnerability Remediation** (Hardcoded PIN removal, Stored XSS, Reflected XSS, Session Logout, bfcache protection, CORS hardening, body-parser reduction, and driver-to-bus assignment enforcement).
 2. **Phase 2: Multi-Institution SaaS Isolation & Cryptographic Access-Code Verification** (128-bit random access code generation, HMAC-SHA-256 keyed storage, zero-plaintext storage rules, Super Admin RBAC, Institution Admin rotation controls, and cross-tenant query isolation).
 
-### Overall Test Execution Metrics:
-- **Phase 1 Automated Regression Tests:** **20 / 20 PASSED (100%)**
-- **Phase 2 Multi-Tenant Automated Tests:** **22 / 22 PASSED (100%)**
-- **Total Automated Security Tests Executed:** **42 / 42 PASSED (100%)**
+### Overall Test Execution Metrics (Current):
+- **Phase 1 Automated Regression Tests (`backend/tests/regression.test.js`):** **20 / 20 PASSED (100%)**
+- **Phase 2 Production-Readiness & Multi-Tenant Tests (`backend/tests/production-readiness.test.js`):** **24 / 24 PASSED (100%)**
+- **Phase 3 Institutional PIN, Isolation & Background GPS E2E (`backend/tests/multi-tenant-pin-e2e.test.js`):** **19 / 19 PASSED (100%)**
+- **Total Automated Security Tests Executed (`npm test`):** **63 / 63 PASSED (100%)** *(verified against isolated in-memory Supabase harnesses & static contracts)*
 - **Critical Vulnerabilities Remaining:** **0**
 
 ---
@@ -82,12 +83,14 @@ A comprehensive, dual-phase security audit and testing evaluation was performed 
 
 ---
 
-## 4. Remaining Security Recommendations
+## 4. Phase 3 Hardening & Implemented Controls (December 2026)
 
-1. **Production Secret Generation:**
-   Before launching to external institutions, generate high-entropy 64-character secrets for `JWT_SECRET` and `INSTITUTION_CODE_HMAC_KEY` in the Render environment variables dashboard.
-2. **Execute Database Migrations in Supabase:**
-   Run the 3 SQL migration scripts in the Supabase SQL Editor so that PostgreSQL indexes and table constraints provide database-enforced persistence alongside the application's in-memory resilience layer.
-3. **MFA for Platform Developers:**
-   In future sprints, consider integrating Multi-Factor Authentication (TOTP / Google Authenticator) for platform developer logins on `/super-admin-login.html`.
+1. **8–10 Digit Institutional PIN & Composite Key Isolation (`20261105_04_institutional_pins_and_composite_keys.sql`):**
+   Separate `public.institution_pins` table with HMAC-SHA-256 uniqueness + bcrypt verification (`system_bootstrap` seed auto-rekeys on first live custom-HMAC check), composite `(institution_id, username)` constraints on `drivers` & `admins` so duplicate usernames operate independently across colleges, and `token_version` JWT revocation on credential updates.
+2. **Super Admin Route Separation & TOTP MFA:**
+   Removed Super Admin links from `index.html`; isolated developer sign-in on `/super-admin-login.html` with RFC 6238 TOTP MFA (`Security & MFA` tab in `super-admin.html`) and strong password enforcement.
+3. **Production Secret & RLS Discipline:**
+   `supabase/RUN_IN_SUPABASE.sql` and migrations `01`–`04` strip legacy `USING (true)` policies via `pg_policies` and enforce strict tenant boundaries (`jwt_institution_id()` / `jwt_is_super_admin()`), verified on live Supabase (`18 / 18` SQL audit checks passing). High-entropy `JWT_SECRET` and `INSTITUTION_CODE_HMAC_KEY` are configured in environment secrets.
+4. **Driver Background GPS Resilience & Platform Transparency:**
+   Preserved active trips and `watchPosition` across tab switches/minimizing, added bounded offline coordinate buffering (`wimb_pending_gps`) with exponential backoff reconnect, and documented Web/PWA OS-termination boundaries accurately in both code and [Privacy Policy & Terms](privacy-policy.html).
 

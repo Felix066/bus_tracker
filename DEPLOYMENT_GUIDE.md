@@ -60,31 +60,24 @@ Follow this exact sequence to ensure zero downtime and maintain continuous backw
 
 ### Step 1: Deploy Database Migrations to Supabase
 1. Open the [Supabase Dashboard SQL Editor](https://supabase.com/dashboard/project/qlzqymdeguhzlxnfawiq).
-2. Execute `supabase/migrations/20261105_01_multi_institution_schema.sql` (Creates SaaS tables & columns).
-3. Execute `supabase/migrations/20261105_02_migrate_existing_data.sql` (Seeds Providence College, hashes initial access code, backfills legacy data).
-4. Execute `supabase/migrations/20261105_03_rls_policies.sql` (Enables Row Level Security).
+2. Execute `supabase/RUN_IN_SUPABASE.sql` (recommended all-in-one idempotent script), **or** run the ordered scripts:
+   - `supabase/migrations/20261105_01_multi_institution_schema.sql`
+   - `supabase/migrations/20261105_02_migrate_existing_data.sql`
+   - `supabase/migrations/20261105_03_rls_policies.sql`
+   - `supabase/migrations/20261105_04_institutional_pins_and_composite_keys.sql`
 
 ### Step 2: Configure Render Environment Variables
 Add `INSTITUTION_CODE_HMAC_KEY`, `SUPER_ADMIN_BOOTSTRAP_USER`, and `SUPER_ADMIN_BOOTSTRAP_PASS` in the Render dashboard.
 
 ### Step 3: Deploy Code via Git Push
-Push the updated code to GitHub:
-```bash
-git add .
-git commit -m "Transform Where Is My Bus into multi-institution SaaS with cryptographic access codes and Super Admin console"
-git push origin main
-```
-Render automatically triggers the build and deploy pipeline.
+Push the updated code to GitHub (`git push origin main`). Render automatically triggers the build and deploy pipeline.
 
 ### Step 4: Post-Deployment Smoke Verification
-1. Open the production URL: [https://where-is-my-bus-639k.onrender.com/](https://where-is-my-bus-639k.onrender.com/)
-2. Verify the Institution Access Code entry form appears.
-3. Enter the Providence College access code: `WIMB-PCE-2026-X9T4-M7K2` (or `WIMB-PCE-001`).
-4. Verify the landing screen transitions to **"Welcome to Providence College of Engineering"** with all role cards active.
-5. Click **"Platform Super Admin Portal"** in the footer (`/super-admin-login.html`).
-6. Sign in with the configured Super Admin credentials.
-7. Verify dashboard statistics and institution list load correctly.
-8. Register a test institution (e.g., `TEST-001`), copy its generated access code, and verify resolving it on the landing page.
+1. Open the dedicated Super Admin route directly: `https://where-is-my-bus-639k.onrender.com/super-admin-login.html` (intentionally omitted from the public landing page).
+2. Sign in with your configured Super Admin credentials (+ 6-digit TOTP code if 2FA is enabled).
+3. On **Providence College of Engineering** (`PCE-001`), rotate its **Access Code** (copy the one-time `WIMB-PCE-...` code) and click the **Manage PINs & Staff** button (`shield` icon) to verify/set its **8–10 digit Institutional PIN**.
+4. Open the public URL: [https://where-is-my-bus-639k.onrender.com/](https://where-is-my-bus-639k.onrender.com/) and test both **Institution Code** and **Institutional PIN** tabs.
+5. Verify the landing screen transitions to **Providence College of Engineering** with all student/staff portal cards active, and that no Super Admin login link is exposed on the public landing page.
 
 ---
 

@@ -5,13 +5,15 @@
 
 ## 1. Overview of SQL Migration Files
 
-The database schema has been modularized into three version-controlled, idempotent SQL migration files located in `supabase/migrations/`:
+The database schema can be applied either using the single idempotent master script **`supabase/RUN_IN_SUPABASE.sql`** (recommended) or via the four ordered migration scripts located in `supabase/migrations/`:
 
 | Migration File | Purpose | Key Objects Created / Modified |
 |---|---|---|
+| [`supabase/RUN_IN_SUPABASE.sql`](supabase/RUN_IN_SUPABASE.sql) | **All-in-One Master Script** | Runs schema, data backfill, `institution_pins`, composite unique constraints, strict RLS policies, ETA cache, and storage setup safely in one pass. |
 | [`20261105_01_multi_institution_schema.sql`](supabase/migrations/20261105_01_multi_institution_schema.sql) | Schema & Table Definition | `institutions`, `institution_access_codes`, `platform_admins`, `platform_audit_logs`, and adds `institution_id` FK columns to all tenant tables. |
-| [`20261105_02_migrate_existing_data.sql`](supabase/migrations/20261105_02_migrate_existing_data.sql) | Data Seeding & Backfill | Seeds Providence College of Engineering (`PCE-001`), seeds initial access code hash, seeds developer `superadmin` account, and backfills existing rows. |
+| [`20261105_02_migrate_existing_data.sql`](supabase/migrations/20261105_02_migrate_existing_data.sql) | Data Seeding & Backfill | Seeds Providence College of Engineering (`PCE-001`), preserves existing active codes (or seeds random placeholder hash if missing), and backfills existing rows. |
 | [`20261105_03_rls_policies.sql`](supabase/migrations/20261105_03_rls_policies.sql) | Multi-Tenant RLS Security | Helper functions `jwt_institution_id()`, `jwt_is_super_admin()`, and tenant-isolated Row Level Security policies. |
+| [`20261105_04_institutional_pins_and_composite_keys.sql`](supabase/migrations/20261105_04_institutional_pins_and_composite_keys.sql) | Institutional PINs, Composite Keys & Strict RLS | Adds `institution_pins` (8–10 digit PIN HMAC + bcrypt hashes), replaces global unique `username`/`email` constraints with `(institution_id, username)` / `(institution_id, email)`, adds `token_version` on `drivers` & `admins`, strips legacy `USING (true)` policies, and applies strict tenant RLS. |
 
 ---
 
@@ -42,15 +44,19 @@ The database schema has been modularized into three version-controlled, idempote
        (SELECT COUNT(*) FROM public.buses WHERE institution_id IS NOT NULL) as backfilled_buses;
    ```
    **Expected Result:**
-   - `total_institutions` $\ge 1$ (`Providence College of Engineering`)
-   - `total_access_codes` $\ge 1$ (`WIMB-PCE-2026-X9T4-M7K2` active hash)
-   - `total_super_admins` $\ge 1$ (`superadmin`)
+   - `total_institutions` $\ge 1$ (`Providence College of Engineering`, `PCE-001`)
+   - `total_access_codes` $\ge 1$ (rotated via Super Admin console)
+   - `total_super_admins` $\ge 1$ (bootstrapped via `SUPER_ADMIN_BOOTSTRAP_USER` / `SUPER_ADMIN_BOOTSTRAP_PASS`)
    - `backfilled_buses` equals total buses in fleet.
 
 ### Step 3: Apply Migration 03 (Row Level Security Policies)
 1. Open [`supabase/migrations/20261105_03_rls_policies.sql`](supabase/migrations/20261105_03_rls_policies.sql).
 2. Paste into the SQL editor and click **Run**.
-3. **Verification Output:** RLS is active across tables with tenant-aware constraints.
+
+### Step 4: Apply Migration 04 (Institutional PINs, Composite Keys & Strict RLS Cleanup)
+1. Open [`supabase/migrations/20261105_04_institutional_pins_and_composite_keys.sql`](supabase/migrations/20261105_04_institutional_pins_and_composite_keys.sql).
+2. Paste into the SQL editor and click **Run**.
+3. **Verification Output:** Creates `institution_pins`, enables duplicate usernames across different institutions via `(institution_id, username)`, adds `token_version` session revocation support, and removes any legacy permissive `USING (true)` policies.
 
 ---
 

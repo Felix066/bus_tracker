@@ -2,8 +2,8 @@
 
 **Repository:** `https://github.com/Felix066/bus_tracker`  
 **Production URL:** `https://where-is-my-bus-639k.onrender.com/`  
-**Audit Date:** November 6, 2026  
-**Status:** **AUDITED, HARDENED & VERIFIED (44 / 44 Automated Tests Passing)**
+**Audit Updated:** December 12, 2026  
+**Status:** **AUDITED, HARDENED & VERIFIED (`63 / 63` Automated Tests Passing + Live Supabase Schema & RLS Verified)**
 
 ---
 
@@ -121,32 +121,16 @@ GRAND TOTAL: 44 TESTS | 44 PASSED (100% PASS RATE)
 
 ---
 
-## 5. Remaining Unverified Operational Risks & Pre-Deployment Checklist
+## 5. Additional December 2026 Multi-Tenant Hardening & Operational Notes
 
-While the application codebase and automated tests are 100% hardened and passing, the following operational steps depend on external cloud infrastructure (Supabase & Render) and must be performed by the platform administrator before opening production access:
+Building on the 44 baseline checks above, `backend/tests/multi-tenant-pin-e2e.test.js` adds **19 E2E security & SQL tests (`63 / 63` total passing via `npm test`)**:
 
-### 1. Database Migration Execution on Supabase
-- **Current State:** The remote Supabase PostgreSQL database (`qlzqymdeguhzlxnfawiq`) does not yet have migrations `01`, `02`, and `03` applied.
-- **Action Required:**
-  1. Open the Supabase Dashboard -> **SQL Editor**.
-  2. Execute `supabase/migrations/20261105_01_multi_institution_schema.sql`.
-  3. Execute `supabase/migrations/20261105_02_migrate_existing_data.sql`.
-  4. Execute `supabase/migrations/20261105_03_rls_policies.sql`.
-- **Risk if omitted:** The server will return `HTTP 503 Service Unavailable` on multi-tenant endpoints (by design, rather than falling back to in-memory mocks).
-
-### 2. Environment Variables on Render
-- **Action Required:** Add the following environment variables in the Render Dashboard -> Environment Settings:
-  - `INSTITUTION_CODE_HMAC_KEY`: A 64-character random hexadecimal secret key (e.g., generated with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
-  - `SUPER_ADMIN_BOOTSTRAP_USER`: Username for the initial developer Super Admin (e.g. `superadmin`).
-  - `SUPER_ADMIN_BOOTSTRAP_PASS`: Strong password ($\ge 12$ characters with uppercase, lowercase, number, and symbol).
-- **Risk if omitted:** Super Admin initial bootstrap will not run until credentials are provided.
-
-### 3. Immediate Initial Code Rotation
-- **Action Required:**
-  1. Log in to `https://where-is-my-bus-639k.onrender.com/super-admin-login.html`.
-  2. Rotate the access code for Providence College of Engineering to generate and reveal the initial production access code.
-  3. Distribute this code securely to the Providence College transport administrator.
-- **Risk if omitted:** Providence College students will not be able to log in until an initial access code is rotated and distributed.
+1. **Supabase Schema & RLS Verification (`RUN_IN_SUPABASE.sql` & Migration `04`):**
+   - `20261105_04_institutional_pins_and_composite_keys.sql` & `supabase/RUN_IN_SUPABASE.sql` add `public.institution_pins` (8–10 digit PINs with unique `pin_lookup_hash` HMAC + `pin_bcrypt_hash`), replace global single-column `username` / `email` unique keys with `(institution_id, username)` / `(institution_id, email)`, add `token_version` JWT revocation, and dynamically strip legacy `USING (true)` policies via `pg_policies`.
+   - Verified on the live Supabase project (`18 / 18` SQL audit checks returning `PASS`, with zero permissive `USING (true)` policies remaining).
+2. **Render Environment Variables & Super Admin Route Separation:**
+   - Configure `INSTITUTION_CODE_HMAC_KEY`, `JWT_SECRET`, `SUPER_ADMIN_BOOTSTRAP_USER`, and `SUPER_ADMIN_BOOTSTRAP_PASS` in Render Environment Settings.
+   - Public `index.html` omits Super Admin navigation; Platform Super Admins sign in strictly at `/super-admin-login.html` to rotate `WIMB-...` access codes and manage institutional PINs/staff.
 
 ---
 

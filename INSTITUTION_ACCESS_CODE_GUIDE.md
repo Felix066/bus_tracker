@@ -9,26 +9,24 @@ The **Institution Access Code** is a high-entropy, cryptographically hashed gate
 
 > [!IMPORTANT]
 > **Key Security Distinction:**
-> The Institution Access Code **identifies the tenant**; it does **not authenticate the user**. Entering a valid access code does not grant administrator privileges, driver dispatch access, or student access. Every individual must still log in with their individual account (Google SSO, Driver Password, or Admin Credentials).
+> Both the **WIMB Institution Access Code** (`WIMB-...`) and the **8–10 Digit Institutional PIN** only identify your educational institution and issue a signed `institutionToken` context — **they never grant Admin or Driver privileges**. Every user must still authenticate with their role-specific account credentials. Institutional PINs, Admin credentials, and Driver credentials are maintained separately (`institution_pins`, `admins`, and `drivers` tables).
 
 ---
 
-## 2. Access Code Format & Entropy
+## 2. Access Code & Institutional PIN Formats
 
-All access codes follow an unpredictable, standardized alphanumeric format:
+All WIMB Access Codes use **128 bits (`16 bytes`)** of CSPRNG entropy rendered as 8 blocks of 4 hexadecimal characters:
 ```
-WIMB-<INSTITUTION_PREFIX>-<BLOCK1>-<BLOCK2>-<BLOCK3>-<BLOCK4>
+WIMB-<INSTITUTION_PREFIX>-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
 ```
 
-### Examples:
-- `WIMB-PCE-7K4M-9Q2W-8R5T-1A3F` (Providence College of Engineering)
-- `WIMB-KCT-8F2D-4E1C-9A3B-7C5E` (Kumaraguru College of Technology)
-- `WIMB-SJC-3D9A-7B5E-2F1C-8A4D` (St. Joseph's College)
+### Example:
+- `WIMB-PCE-74BE-3BE7-EC6D-FEFA-5C10-685F-3ED6-C7BB` (Providence College of Engineering)
 
-### Cryptographic Security Characteristics:
-- Generated with at least **128 bits of true cryptographic randomness** (`crypto.randomBytes(16)`).
-- Never uses easily guessed four-digit PINs (e.g., `1234`, `2026`).
-- Uniqueness is strictly enforced at the SQL database layer via unique indexes.
+### Institutional PIN Characteristics:
+- Separate 8 to 10 digit numeric credential (`^\d{8,10}$`) per institution stored in `public.institution_pins`.
+- Uniqueness across all institutions enforced in PostgreSQL via a keyed HMAC-SHA-256 blind index (`pin_lookup_hash UNIQUE`), verified with `bcrypt` (`pin_bcrypt_hash`).
+- Managed by **Super Admins** (any institution) or **Institutional Admins** (own institution only).
 
 ---
 

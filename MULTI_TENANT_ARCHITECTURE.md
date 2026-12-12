@@ -10,8 +10,8 @@ Where Is My Bus has been transformed from a single-institution deployment (origi
 The architecture supports multiple independent educational institutions (colleges, universities, secondary schools, polytechnics) via:
 - **A Single Centralized Codebase:** One Express.js backend and responsive vanilla JavaScript frontend.
 - **A Unified Database with Logical Tenant Isolation:** Supabase PostgreSQL with schema-level `institution_id` foreign keys and Row Level Security (RLS).
-- **Cryptographic Access-Code Gateways:** Institution Access Codes generated with 128 bits of cryptographic entropy and stored exclusively as keyed HMAC-SHA-256 hashes.
-- **Strict Role-Based Access Control (RBAC):** Complete separation between Platform Super Admin (Developer), Institution Administrator, Driver, and Student/Parent/Teacher roles.
+- **Cryptographic Access-Code & Institutional PIN Gateways:** 128-bit WIMB Access Codes (`resolve-code`) and distinct 8–10 digit Institutional PINs (`verify-pin`) stored exclusively as HMAC-SHA-256 digests and `bcrypt` hashes, persisted via `wimb_institution` / `current_institution`.
+- **Strict Role-Based Access Control (RBAC) & Duplicate-Safe Multi-Tenancy:** Complete separation between Platform Super Admin (`/super-admin-login.html` with TOTP MFA), Institutional Admin, Driver, and Student/Parent/Teacher roles, with composite unique keys `(institution_id, username)` allowing identical usernames across different institutions without conflict.
 
 ```mermaid
 graph TD
@@ -87,9 +87,10 @@ The application employs **Logical Multi-Tenancy (Shared Database, Shared Schema)
    - `institution_id UUID REFERENCES public.institutions(id)`
    - `metadata JSONB`, `ip_address TEXT`, `user_agent TEXT`, `created_at TIMESTAMPTZ`
 
-### 3.2 Tenant Column Propagation
-The foreign key column `institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE` is added to all tenant tables:
-- `admins`, `drivers`, `buses`, `trips`, `current_bus_locations`, `bus_locations`, `computed_locations`, `driver_sessions`, `driver_messages`, `sos_alerts`, `stop_arrivals`, `destinations`, `admin_logs`, and `authorized_users`.
+### 3.2 Tenant Column Propagation & Institutional PIN Schema
+- **`public.institution_pins`**: Stores `institution_id`, unique 64-char `pin_lookup_hash` (HMAC-SHA-256 blind index enforcing cross-institution uniqueness), `pin_bcrypt_hash`, `status` (`active` / `revoked`), and `updated_by`, with partial unique index enforcing one active PIN per institution.
+- **Composite Account Keys & Session Versioning**: `drivers` and `admins` enforce `UNIQUE (institution_id, username)` (and `authorized_users` enforces `UNIQUE (institution_id, email)`) alongside `token_version` so credential updates immediately revoke prior JWTs while permitting identical usernames across institutions.
+- **Tenant Column Propagation**: The foreign key column `institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE` partitions `admins`, `drivers`, `students`, `faculty`, `buses`, `trips`, `current_bus_locations`, `bus_locations`, `computed_locations`, `driver_sessions`, `driver_messages`, `sos_alerts`, `stop_arrivals`, `destinations`, `admin_logs`, and `authorized_users`.
 
 ---
 
