@@ -411,8 +411,8 @@ async function loadDashboardData() {
 }
 
 function updateStatsCards() {
-  if (!document.getElementById('stat-total-buses')) return;
-  document.getElementById('stat-total-buses').innerText = busesData.length;
+  const totalEl = document.getElementById('stat-total-buses');
+  if (totalEl) totalEl.innerText = busesData.length;
 
   let activeBusesCount = 0;
   let onlineDriversCount = 0;
@@ -422,8 +422,10 @@ function updateStatsCards() {
     if (state.isDriverOnline) onlineDriversCount++;
   });
 
-  document.getElementById('stat-active-drivers').innerText = onlineDriversCount;
-  document.getElementById('stat-routes').innerText = activeBusesCount;
+  const drvEl = document.getElementById('stat-active-drivers');
+  if (drvEl) drvEl.innerText = onlineDriversCount;
+  const routesEl = document.getElementById('stat-routes');
+  if (routesEl) routesEl.innerText = activeBusesCount;
 }
 
 function setFleetStatusFilter(status, btn) {
