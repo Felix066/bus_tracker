@@ -1991,19 +1991,32 @@ app.delete('/api/admin/logs', requireRole(['admin']), async (req, res) => {
 app.get('/api/admin/dashboard-data', requireRole(['admin']), async (req, res) => {
   try {
     const instId = req.user.institution_id;
-    const [busesRes, sessionsRes, logsRes, sosRes] = await Promise.all([
+    const [busesRes, sessionsRes, tripsRes, logsRes, sosRes] = await Promise.all([
       supabase.from('buses').select('*').eq('institution_id', instId).order('id').limit(100),
       supabase.from('driver_sessions').select('*').eq('institution_id', instId).limit(100),
+      supabase.from('trips').select('id, bus_id, driver_id, trip_type, started_at').eq('institution_id', instId).eq('status', 'active').limit(100),
       supabase.from('admin_logs').select('*').eq('institution_id', instId).order('created_at', { ascending: false }).limit(50),
       supabase.from('sos_alerts').select('*').eq('institution_id', instId).eq('status', 'active')
     ]);
 
     if (busesRes.error) throw busesRes.error;
 
+    const nowMs = Date.now();
+    const normalizedSessions = (sessionsRes.data || []).map((session) => {
+      const lastSeenMs = session.last_seen ? new Date(session.last_seen).getTime() : 0;
+      const isFresh = Boolean(session.is_online && lastSeenMs && (nowMs - lastSeenMs) <= DRIVER_OFFLINE_THRESHOLD_MS);
+      return {
+        ...session,
+        is_online: isFresh
+      };
+    });
+
     res.json({
       success: true,
+      serverTime: new Date(nowMs).toISOString(),
       buses: busesRes.data || [],
-      sessions: sessionsRes.data || [],
+      sessions: normalizedSessions,
+      activeTrips: tripsRes.data || [],
       logs: logsRes.data || [],
       sosAlerts: sosRes.data || []
     });
@@ -3659,7 +3672,7 @@ app.get('/api/institution/access-code/status', requireRole(['admin']), async (re
     if (!instId) return res.status(403).json({ error: 'Admin has no institution assigned.' });
 
     const [instRes, codeRes] = await Promise.all([
-      supabase.from('institutions').select('id, institution_name, institution_type, institution_code, status, allow_admin_code_rotation, created_at').eq('id', instId).single(),
+      supabase.from('institutions').select('id, institution_name, institution_type, institution_code, address, district, state, contact_person, contact_email, contact_phone, status, allow_admin_code_rotation, created_at').eq('id', instId).single(),
       supabase.from('institution_access_codes').select('status, created_at, rotated_at, expires_at').eq('institution_id', instId).eq('status', 'active').maybeSingle()
     ]);
 
@@ -3673,6 +3686,48 @@ app.get('/api/institution/access-code/status', requireRole(['admin']), async (re
       accessCode: codeRes.data || { status: 'none', created_at: null },
       allow_admin_code_rotation: Boolean(instRes.data.allow_admin_code_rotation)
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Institutional Admin: Update own institution contact & address details
+app.patch('/api/institution/profile', requireRole(['admin']), platformLimiter, async (req, res) => {
+  try {
+    const instId = req.user.institution_id;
+    if (!instId) return res.status(403).json({ error: 'Admin has no institution assigned.' });
+
+    const clean = (v, max = 160) => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      const t = String(v).trim();
+      return t ? t.slice(0, max) : null;
+    };
+
+    const updates = { updated_at: new Date().toISOString() };
+    const fields = [
+      ['contact_person', 120],
+      ['contact_email', 160],
+      ['contact_phone', 40],
+      ['address', 240],
+      ['district', 100],
+      ['state', 100]
+    ];
+    for (const [key, max] of fields) {
+      if (req.body[key] !== undefined) updates[key] = clean(req.body[key], max);
+    }
+
+    const { data: updated, error } = await supabase
+      .from('institutions')
+      .update(updates)
+      .eq('id', instId)
+      .select('id, institution_name, institution_type, institution_code, address, district, state, contact_person, contact_email, contact_phone, status, allow_admin_code_rotation, created_at')
+      .single();
+
+    if (error) return res.status(500).json({ error: error.message });
+
+    await logPlatformAudit(req.user.username, 'institution_admin', 'INSTITUTION_PROFILE_UPDATED', instId, { updated_fields: Object.keys(updates).filter(k => k !== 'updated_at') }, req);
+    res.json({ success: true, institution: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -516,10 +516,61 @@ function requestJson(serverUrl, method, urlPath, body = null, headers = {}) {
       assert.strictEqual(rDriverToPin.status, 403);
 
       const adminAuthA = { Authorization: `Bearer ${adminAToken}` };
-      const rDashA = await requestJson(serverUrl, 'GET', '/api/admin/dashboard-data', null, adminAuthA);
-      assert.strictEqual(rDashA.status, 200);
-      assert.strictEqual(rDashA.json.buses.length, 1);
-      assert.strictEqual(rDashA.json.buses[0].id, 'Bus-A1');
+      // Simulate a stale driver_sessions row (>10m old) that still had is_online: true in DB
+      const staleSessionId = crypto.randomUUID();
+      db.driver_sessions.push({
+        id: staleSessionId,
+        bus_id: 'Bus-Stale',
+        institution_id: INST_A_ID,
+        is_online: true,
+        last_seen: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+      });
+      try {
+        const rDashA = await requestJson(serverUrl, 'GET', '/api/admin/dashboard-data', null, adminAuthA);
+        assert.strictEqual(rDashA.status, 200);
+        assert.strictEqual(rDashA.json.buses.length, 1);
+        assert.strictEqual(rDashA.json.buses[0].id, 'Bus-A1');
+        assert.ok(Array.isArray(rDashA.json.activeTrips), 'dashboard-data should return activeTrips');
+        assert.strictEqual(rDashA.json.activeTrips.length, 0, 'idle bus must not report active trips');
+        const staleSes = rDashA.json.sessions.find(s => s.id === staleSessionId);
+        assert.ok(staleSes && staleSes.is_online === false, 'stale driver session must be normalized to offline');
+      } finally {
+        db.driver_sessions = db.driver_sessions.filter(s => s.id !== staleSessionId);
+      }
+    });
+
+    await runTest('PROF.1: Institutional Admin views & updates own collected contact/PRC phone details with strict tenant isolation', async () => {
+      const adminAuthA = { Authorization: `Bearer ${adminAToken}` };
+      const adminAuthB = { Authorization: `Bearer ${adminBToken}` };
+      const driverAuthA = { Authorization: `Bearer ${driverAToken}` };
+
+      // Driver must be rejected (403)
+      const rDrvUpd = await requestJson(serverUrl, 'PATCH', '/api/institution/profile', { contact_phone: '+91 9000000000' }, driverAuthA);
+      assert.strictEqual(rDrvUpd.status, 403);
+
+      // Admin A updates Inst A contact details
+      const rUpd = await requestJson(serverUrl, 'PATCH', '/api/institution/profile', {
+        contact_person: 'Transport Coordinator',
+        contact_phone: '+91 479 245 1084',
+        contact_email: 'office@providence.edu.in',
+        address: 'Angadical South, Chengannur',
+        district: 'Alappuzha',
+        state: 'Kerala'
+      }, adminAuthA);
+      assert.strictEqual(rUpd.status, 200);
+      assert.strictEqual(rUpd.json.institution.contact_phone, '+91 479 245 1084');
+      assert.strictEqual(rUpd.json.institution.contact_person, 'Transport Coordinator');
+
+      // Status endpoint returns all collected profile fields for Inst A and keeps Inst B isolated
+      const rStatusA = await requestJson(serverUrl, 'GET', '/api/institution/access-code/status', null, adminAuthA);
+      assert.strictEqual(rStatusA.status, 200);
+      assert.strictEqual(rStatusA.json.institution.contact_phone, '+91 479 245 1084');
+      assert.strictEqual(rStatusA.json.institution.address, 'Angadical South, Chengannur');
+
+      const rStatusB = await requestJson(serverUrl, 'GET', '/api/institution/access-code/status', null, adminAuthB);
+      assert.strictEqual(rStatusB.status, 200);
+      assert.strictEqual(rStatusB.json.institution.id, INST_B_ID);
+      assert.notStrictEqual(rStatusB.json.institution.contact_phone, '+91 479 245 1084');
     });
 
     console.log('\n--- WORKFLOW C: DRIVER TRIP, ACTIVE RECOVERY & SESSION INVALIDATION ---');

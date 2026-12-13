@@ -12,31 +12,66 @@ function escapeHTML(str) {
 
 let busesData = [];
 let driverSessions = [];
+let activeTripsData = [];
 let adminLogs = [];
 let sosAlerts = [];
 let authorizedUsers = [];
 let allowEveryone = true;
 let adminUsername = 'Admin';
 let editingDriverForBusId = null; // Tracks which bus row is currently in inline-edit mode
+let fleetStatusFilter = 'all';
+let serverClockOffsetMs = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
-  const session = JSON.parse(sessionStorage.getItem('adminSession'));
-  if (session) adminUsername = session.username;
+  const session = JSON.parse(sessionStorage.getItem('adminSession') || 'null');
+  if (session) {
+    adminUsername = session.username;
+    const instBanner = document.getElementById('header-institution-name');
+    const savedInst = (() => {
+      try { return JSON.parse(localStorage.getItem('wimb_admin_institution') || 'null'); } catch (e) { return null; }
+    })();
+    const instLabel = session.institution_name || (savedInst && savedInst.name) || '';
+    if (instBanner && instLabel) {
+      instBanner.textContent = instLabel;
+      instBanner.style.display = 'inline-flex';
+    }
+  }
 
   loadDashboardData();
+  loadInstitutionData();
   subscribeToRealtime();
   setupFileInputListeners();
+
+  // Periodically refresh live bus/driver status so stale sessions decay to Offline cleanly
+  setInterval(() => {
+    if (!editingDriverForBusId && document.visibilityState === 'visible') {
+      loadDashboardData();
+    }
+  }, 30000);
+
+  // Keyboard Escape support for modals & inline edits
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const masterModal = document.getElementById('masterModal');
+      if (masterModal && !masterModal.classList.contains('hidden')) {
+        closeMasterModal();
+      } else if (editingDriverForBusId) {
+        cancelInlineEdit();
+      }
+    }
+  });
 });
 
 // --- TABS LOGIC ---
-function switchTab(tabId) {
+function switchTab(tabId, btnEl) {
   document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
   document.querySelectorAll('.tab-content').forEach(content => {
     content.classList.remove('active');
     content.style.display = 'none';
   });
-  
-  event.currentTarget.classList.add('active');
+
+  const activeBtn = btnEl || (typeof event !== 'undefined' && event?.currentTarget) || document.querySelector(`.tab-btn[data-tab="${tabId}"]`);
+  if (activeBtn) activeBtn.classList.add('active');
   const tabEl = document.getElementById('tab-' + tabId);
   if (tabEl) {
     tabEl.classList.add('active');
@@ -281,6 +316,67 @@ function handleFileInputChange(input, previewId, removeBtnId) {
   }
 }
 
+function normalizeBusKey(busId) {
+  return String(busId || '').replace(/^Bus\s*/i, '').trim().toLowerCase();
+}
+
+function formatTimeAgo(mins) {
+  if (isNaN(mins) || mins < 0) return '';
+  if (mins < 1) return 'just now';
+  const hours = Math.floor(mins / 60);
+  const days = Math.floor(hours / 24);
+  const months = Math.floor(days / 30);
+  const years = Math.floor(days / 365);
+  if (years > 0) return `${years}y ago`;
+  if (months > 0) return `${months}mo ago`;
+  if (days > 0) return `${days}d ago`;
+  if (hours > 0) return `${hours}h ago`;
+  return `${mins}m ago`;
+}
+
+function getBusLiveState(bus) {
+  const busNorm = normalizeBusKey(bus.id);
+  const serverNow = Date.now() - serverClockOffsetMs;
+
+  const sessionsForBus = driverSessions
+    .filter(s => normalizeBusKey(s.bus_id) === busNorm)
+    .sort((a, b) => new Date(b.last_seen || 0) - new Date(a.last_seen || 0));
+
+  const session = sessionsForBus.length > 0 ? sessionsForBus[0] : null;
+  const lastSeenMs = session && session.last_seen ? new Date(session.last_seen).getTime() : 0;
+  const ageMs = lastSeenMs ? Math.max(0, serverNow - lastSeenMs) : Infinity;
+  const isDriverOnline = Boolean(session && session.is_online && lastSeenMs && ageMs <= 150000); // <= 2.5m matches server threshold
+
+  const activeTrip = activeTripsData.find(t => normalizeBusKey(t.bus_id) === busNorm) || null;
+  const mins = lastSeenMs ? Math.round(ageMs / 60000) : null;
+  const agoText = mins !== null ? formatTimeAgo(mins) : '';
+
+  if (activeTrip && isDriverOnline) {
+    return { code: 'active', statusText: 'On Trip', statusClass: 'status-active', lastSeenStr: '', isDriverOnline: true, hasActiveTrip: true };
+  }
+  if (activeTrip && !isDriverOnline) {
+    return {
+      code: 'idle',
+      statusText: 'Signal Lost',
+      statusClass: 'status-idle',
+      lastSeenStr: agoText ? `(${agoText})` : '',
+      isDriverOnline: false,
+      hasActiveTrip: false
+    };
+  }
+  if (isDriverOnline) {
+    return { code: 'idle', statusText: 'Standby', statusClass: 'status-idle', lastSeenStr: '(App open)', isDriverOnline: true, hasActiveTrip: false };
+  }
+  return {
+    code: 'offline',
+    statusText: 'Offline',
+    statusClass: 'status-offline',
+    lastSeenStr: agoText ? `(${agoText})` : '',
+    isDriverOnline: false,
+    hasActiveTrip: false
+  };
+}
+
 // --- LOAD DATA ---
 async function loadDashboardData() {
   const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
@@ -294,8 +390,12 @@ async function loadDashboardData() {
     if (res.ok) {
       const data = await res.json();
       if (data.success) {
+        if (data.serverTime) {
+          serverClockOffsetMs = Date.now() - new Date(data.serverTime).getTime();
+        }
         busesData = data.buses || [];
         driverSessions = data.sessions || [];
+        activeTripsData = data.activeTrips || [];
         adminLogs = data.logs || [];
         sosAlerts = data.sosAlerts || [];
       }
@@ -311,19 +411,26 @@ async function loadDashboardData() {
 }
 
 function updateStatsCards() {
-  if (document.getElementById('stat-total-buses')) {
-    document.getElementById('stat-total-buses').innerText = busesData.length;
-    
-    const activeDriversCount = driverSessions.filter(s => {
-      const mins = Math.round((new Date() - new Date(s.last_seen)) / 60000);
-      return s.is_online && mins <= 5;
-    }).length;
-    
-    document.getElementById('stat-active-drivers').innerText = activeDriversCount;
-    
-    const uniqueRoutes = new Set(busesData.map(b => b.route_name).filter(Boolean));
-    document.getElementById('stat-routes').innerText = uniqueRoutes.size;
-  }
+  if (!document.getElementById('stat-total-buses')) return;
+  document.getElementById('stat-total-buses').innerText = busesData.length;
+
+  let activeBusesCount = 0;
+  let onlineDriversCount = 0;
+  busesData.forEach(bus => {
+    const state = getBusLiveState(bus);
+    if (state.hasActiveTrip) activeBusesCount++;
+    if (state.isDriverOnline) onlineDriversCount++;
+  });
+
+  document.getElementById('stat-active-drivers').innerText = onlineDriversCount;
+  document.getElementById('stat-routes').innerText = activeBusesCount;
+}
+
+function setFleetStatusFilter(status, btn) {
+  fleetStatusFilter = status || 'all';
+  document.querySelectorAll('.fleet-filter-pill').forEach(p => p.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderBusTable();
 }
 
 // --- RENDER BUS TABLE ---
@@ -331,66 +438,39 @@ function renderBusTable() {
   const tbody = document.getElementById('bus-table-body');
   if (!tbody) return;
   tbody.innerHTML = '';
-  
-  // Search filtering
-  const searchTerm = ((document.getElementById('filterFleet')?.value) || '').toLowerCase();
 
-  const filteredBuses = busesData.filter(b => 
-    (b.id || '').toLowerCase().includes(searchTerm) || 
-    (b.driver_name || '').toLowerCase().includes(searchTerm) ||
-    (b.route_name || '').toLowerCase().includes(searchTerm)
-  );
+  const searchTerm = ((document.getElementById('filterFleet')?.value) || '').toLowerCase().trim();
+
+  const annotatedBuses = busesData.map(bus => ({
+    bus,
+    liveState: getBusLiveState(bus)
+  }));
+
+  const filteredBuses = annotatedBuses.filter(({ bus, liveState }) => {
+    const matchesSearch = !searchTerm ||
+      (bus.id || '').toLowerCase().includes(searchTerm) ||
+      (bus.driver_name || '').toLowerCase().includes(searchTerm) ||
+      (bus.route_name || '').toLowerCase().includes(searchTerm) ||
+      (bus.driver_phone || '').toLowerCase().includes(searchTerm);
+    const matchesStatus = fleetStatusFilter === 'all' || liveState.code === fleetStatusFilter;
+    return matchesSearch && matchesStatus;
+  });
+
+  const countLabel = document.getElementById('fleet-count-label');
+  if (countLabel) {
+    countLabel.textContent = `Showing ${filteredBuses.length} of ${busesData.length}`;
+  }
 
   if (filteredBuses.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding: 40px; color: #888;">No buses found. Add one to get started!</td></tr>`;
+    const emptyMsg = busesData.length === 0
+      ? 'No buses in your fleet yet. Click "+ Add New Bus" above to get started.'
+      : 'No buses match the current search or status filter.';
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 36px 20px; color: #64748b; font-weight: 500;">${escapeHTML(emptyMsg)}</td></tr>`;
     return;
   }
 
-  filteredBuses.forEach(bus => {
-    // Normalize bus ID
-    const busNorm = String(bus.id || '').replace(/^Bus\s*/i, '').trim();
-    
-    const sessionsForBus = driverSessions
-      .filter(s => String(s.bus_id || '').replace(/^Bus\s*/i, '').trim() === busNorm)
-      .sort((a, b) => new Date(b.last_seen) - new Date(a.last_seen));
-      
-    const session = sessionsForBus.length > 0 ? sessionsForBus[0] : null;
-    const isOnline = session && session.is_online;
-    
-    // Status Logic
-    let statusText = 'Offline';
-    let statusClass = 'status-offline';
-    let lastSeenStr = '';
-    
-    if (session) {
-      const mins = Math.round((new Date() - new Date(session.last_seen)) / 60000);
-      
-      if (isOnline && mins <= 5) {
-        statusText = 'Active';
-        statusClass = 'status-active';
-      } else if (mins < 60) {
-        statusText = 'Idle';
-        statusClass = 'status-idle';
-      }
-      
-      if (session.last_seen && (statusText !== 'Active')) {
-        let formattedTime = '';
-        const hours = Math.floor(mins / 60);
-        const days = Math.floor(hours / 24);
-        const months = Math.floor(days / 30);
-        const years = Math.floor(days / 365);
-        
-        if (years > 0) formattedTime = `${years}y ago`;
-        else if (months > 0) formattedTime = `${months}mo ago`;
-        else if (days > 0) formattedTime = `${days}d ago`;
-        else if (hours > 0) formattedTime = `${hours}h ago`;
-        else formattedTime = `${mins}m ago`;
-
-        if (formattedTime) {
-          lastSeenStr = '(' + formattedTime + ')';
-        }
-      }
-    }
+  filteredBuses.forEach(({ bus, liveState }) => {
+    const { statusText, statusClass, lastSeenStr } = liveState;
 
     const tr = document.createElement('tr');
     
@@ -434,18 +514,35 @@ function renderBusTable() {
     const td2 = document.createElement('td');
     td2.setAttribute('data-label', 'Assigned Driver');
     if (editingDriverForBusId === bus.id) {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'inline-flex';
+      wrap.style.alignItems = 'center';
+      wrap.style.gap = '6px';
       const input = document.createElement('input');
       input.type = 'text';
       input.className = 'inline-input';
       input.id = 'inlineDriver_' + bus.id;
       input.value = bus.driver_name || '';
       input.placeholder = 'Enter driver name';
-      const btn = document.createElement('button');
-      btn.className = 'btn-inline-save';
-      btn.textContent = 'Save';
-      btn.onclick = () => saveInlineDriver(bus.id);
-      td2.appendChild(input);
-      td2.appendChild(btn);
+      input.onkeydown = (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); saveInlineDriver(bus.id); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); cancelInlineEdit(); }
+      };
+      const btnSave = document.createElement('button');
+      btnSave.type = 'button';
+      btnSave.className = 'btn-inline-save';
+      btnSave.textContent = 'Save';
+      btnSave.onclick = () => saveInlineDriver(bus.id);
+      const btnCancel = document.createElement('button');
+      btnCancel.type = 'button';
+      btnCancel.className = 'btn-inline-cancel';
+      btnCancel.title = 'Cancel';
+      btnCancel.textContent = '×';
+      btnCancel.onclick = () => cancelInlineEdit();
+      wrap.appendChild(input);
+      wrap.appendChild(btnSave);
+      wrap.appendChild(btnCancel);
+      td2.appendChild(wrap);
     } else {
       const div2 = document.createElement('div');
       div2.className = 'driver-name-display';
@@ -568,7 +665,7 @@ function renderBusTable() {
 }
 
 function filterBuses() {
-  renderPagination();
+  renderBusTable();
 }
 
 // ----------------------------------------------------------------------------
@@ -600,11 +697,15 @@ function openAdminChat(busId) {
 function enableInlineEdit(busId) {
   editingDriverForBusId = busId;
   renderBusTable();
-  // Focus the input
   setTimeout(() => {
     const input = document.getElementById(`inlineDriver_${busId}`);
     if (input) input.focus();
   }, 50);
+}
+
+function cancelInlineEdit() {
+  editingDriverForBusId = null;
+  renderBusTable();
 }
 
 async function saveInlineDriver(busId) {
@@ -861,7 +962,7 @@ async function saveMasterBus() {
   } catch (err) {
     alert(err.message);
   } finally {
-    btnSave.innerText = 'Save Bus';
+    btnSave.innerText = 'Save Fleet Data';
     btnSave.disabled = false;
   }
 }
@@ -965,6 +1066,9 @@ function subscribeToRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_sessions' }, () => {
       if (!editingDriverForBusId) loadDashboardData();
     })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => {
+      if (!editingDriverForBusId) loadDashboardData();
+    })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'admin_logs' }, () => {
       if (!editingDriverForBusId) loadDashboardData();
     })
@@ -1001,6 +1105,11 @@ async function loadAnalyticsData() {
     
     if (!res.ok) throw new Error('Failed to load analytics');
     const data = await res.json();
+    const totalBadge = document.getElementById('analytics-total-count');
+    if (totalBadge) {
+      const count = Array.isArray(data.history) ? data.history.length : 0;
+      totalBadge.textContent = `${count} ${count === 1 ? 'trip' : 'trips'}`;
+    }
     
     if (data.history && data.history.length > 0) {
       tableBody.innerHTML = '';
@@ -1196,18 +1305,44 @@ async function loadInstitutionData() {
     if (!res.ok) return;
     const data = await res.json();
     if (data.success && data.institution) {
+      const inst = data.institution;
       const nameEl = document.getElementById('inst-info-name');
       const codeEl = document.getElementById('inst-info-code');
       const typeEl = document.getElementById('inst-info-type');
       const dateEl = document.getElementById('inst-info-date');
+      const personEl = document.getElementById('inst-info-contact-person');
+      const phoneEl = document.getElementById('inst-info-phone');
+      const emailEl = document.getElementById('inst-info-email');
+      const locEl = document.getElementById('inst-info-location');
       const rotEl = document.getElementById('inst-code-rotated');
       const permEl = document.getElementById('inst-code-permission');
       const rotBtn = document.getElementById('btn-admin-rotate-code');
 
-      if (nameEl) nameEl.textContent = data.institution.institution_name || 'Providence College of Engineering';
-      if (codeEl) codeEl.textContent = data.institution.institution_code || 'PCE-001';
-      if (typeEl) typeEl.textContent = data.institution.institution_type || 'college';
-      if (dateEl) dateEl.textContent = data.institution.created_at ? new Date(data.institution.created_at).toLocaleDateString() : 'N/A';
+      if (nameEl) nameEl.textContent = inst.institution_name || 'Unknown Institution';
+      const hdrBanner = document.getElementById('header-institution-name');
+      if (hdrBanner && inst.institution_name) {
+        hdrBanner.textContent = inst.institution_name;
+        hdrBanner.style.display = 'inline-flex';
+      }
+      if (codeEl) codeEl.textContent = inst.institution_code || '-';
+      if (typeEl) typeEl.textContent = inst.institution_type || 'college';
+      if (dateEl) dateEl.textContent = inst.created_at ? new Date(inst.created_at).toLocaleDateString() : 'N/A';
+
+      if (personEl) personEl.textContent = inst.contact_person || 'Not set';
+      if (phoneEl) phoneEl.textContent = inst.contact_phone || 'Not set';
+      if (emailEl) emailEl.textContent = inst.contact_email || 'Not set';
+      const locParts = [inst.address, inst.district, inst.state].filter(Boolean);
+      if (locEl) locEl.textContent = locParts.length ? locParts.join(', ') : 'Not set';
+
+      // Pre-fill edit form fields so collected values can be viewed or updated easily
+      const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val || ''; };
+      setVal('inp-inst-contact-person', inst.contact_person);
+      setVal('inp-inst-contact-phone', inst.contact_phone);
+      setVal('inp-inst-contact-email', inst.contact_email);
+      setVal('inp-inst-address', inst.address);
+      setVal('inp-inst-district', inst.district);
+      setVal('inp-inst-state', inst.state);
+
       if (rotEl) rotEl.textContent = data.accessCode?.rotated_at ? new Date(data.accessCode.rotated_at).toLocaleDateString() : 'Initial Setup';
       if (permEl) {
         permEl.textContent = data.allow_admin_code_rotation ? 'Allowed' : 'Disabled by Platform Admin';
@@ -1229,6 +1364,41 @@ async function loadInstitutionData() {
     await Promise.all([loadInstitutionPinStatus(), loadInstitutionStaffCredentials()]);
   } catch (err) {
     console.warn('Could not load institution data:', err);
+  }
+}
+
+function toggleInstProfileEdit() {
+  const form = document.getElementById('inst-profile-edit-form');
+  if (!form) return;
+  form.style.display = form.style.display === 'none' ? 'block' : 'none';
+}
+
+async function adminSaveInstitutionProfile() {
+  const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
+  if (!token) return;
+  const payload = {
+    contact_person: document.getElementById('inp-inst-contact-person')?.value || '',
+    contact_phone: document.getElementById('inp-inst-contact-phone')?.value || '',
+    contact_email: document.getElementById('inp-inst-contact-email')?.value || '',
+    address: document.getElementById('inp-inst-address')?.value || '',
+    district: document.getElementById('inp-inst-district')?.value || '',
+    state: document.getElementById('inp-inst-state')?.value || ''
+  };
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/institution/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      return showInstBanner(data.error || 'Failed to update institution details.', true);
+    }
+    document.getElementById('inst-profile-edit-form').style.display = 'none';
+    await loadInstitutionData();
+    showInstBanner('Institution contact & address details saved.', false);
+  } catch (err) {
+    showInstBanner('Network error saving institution profile.', true);
   }
 }
 
@@ -1261,7 +1431,7 @@ async function adminSaveInstitutionPin() {
   const inp = document.getElementById('inp-inst-new-pin');
   const pin = (inp?.value || '').trim();
   if (!/^\d{8,10}$/.test(pin)) {
-    return alert('Institutional PIN must be 8 to 10 numeric digits.');
+    return showInstBanner('Institutional PIN must be 8 to 10 numeric digits.', true);
   }
 
   try {
@@ -1272,13 +1442,13 @@ async function adminSaveInstitutionPin() {
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
-      return alert(data.error || 'Failed to update Institutional PIN.');
+      return showInstBanner(data.error || 'Failed to update Institutional PIN.', true);
     }
     if (inp) inp.value = '';
     await loadInstitutionPinStatus();
-    alert('Institutional PIN updated successfully.');
+    showInstBanner('Institutional PIN updated successfully.', false);
   } catch (err) {
-    alert('Network error updating Institutional PIN.');
+    showInstBanner('Network error updating Institutional PIN.', true);
   }
 }
 
@@ -1304,6 +1474,31 @@ async function adminResetInstitutionPin() {
   }
 }
 
+function switchStaffSubtab(role, btn) {
+  document.querySelectorAll('.staff-subtab-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  const drvPane = document.getElementById('staff-pane-drivers');
+  const admPane = document.getElementById('staff-pane-admins');
+  if (drvPane) drvPane.style.display = role === 'drivers' ? 'block' : 'none';
+  if (admPane) admPane.style.display = role === 'admins' ? 'block' : 'none';
+}
+
+function showInstBanner(message, isError = false) {
+  const box = document.getElementById('inst-feedback-banner');
+  if (!box) {
+    if (isError) alert(message);
+    return;
+  }
+  box.textContent = message;
+  box.style.display = 'block';
+  box.style.background = isError ? '#fef2f2' : '#f0fdf4';
+  box.style.borderColor = isError ? '#fecaca' : '#bbf7d0';
+  box.style.color = isError ? '#b91c1c' : '#15803d';
+  if (!isError) {
+    setTimeout(() => { box.style.display = 'none'; }, 5000);
+  }
+}
+
 async function loadInstitutionStaffCredentials() {
   const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
   if (!token) return;
@@ -1316,16 +1511,56 @@ async function loadInstitutionStaffCredentials() {
       const aData = await adminsRes.json();
       const el = document.getElementById('inst-admins-list');
       if (el) {
-        const names = (aData.admins || []).map(a => a.username);
-        el.textContent = names.length ? `Active admins: ${names.join(', ')}` : 'No admins listed.';
+        el.innerHTML = '';
+        const list = aData.admins || [];
+        if (!list.length) {
+          el.textContent = 'No admins listed yet.';
+        } else {
+          const hint = document.createElement('div');
+          hint.style.marginBottom = '6px';
+          hint.textContent = 'Click an admin to pre-fill username:';
+          el.appendChild(hint);
+          list.forEach(a => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'staff-chip';
+            chip.textContent = a.username;
+            chip.onclick = () => {
+              const inp = document.getElementById('inp-staff-admin-user');
+              if (inp) inp.value = a.username;
+            };
+            el.appendChild(chip);
+          });
+        }
       }
     }
     if (driversRes.ok) {
       const dData = await driversRes.json();
       const el = document.getElementById('inst-drivers-list');
       if (el) {
-        const names = (dData.drivers || []).map(d => d.assigned_bus ? `${d.username} (${d.assigned_bus})` : d.username);
-        el.textContent = names.length ? `Active drivers: ${names.join(', ')}` : 'No drivers listed.';
+        el.innerHTML = '';
+        const list = dData.drivers || [];
+        if (!list.length) {
+          el.textContent = 'No drivers listed yet.';
+        } else {
+          const hint = document.createElement('div');
+          hint.style.marginBottom = '6px';
+          hint.textContent = 'Click a driver to pre-fill username & bus:';
+          el.appendChild(hint);
+          list.forEach(d => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'staff-chip';
+            chip.textContent = d.assigned_bus ? `${d.username} (${d.assigned_bus})` : d.username;
+            chip.onclick = () => {
+              const uInp = document.getElementById('inp-staff-driver-user');
+              const bInp = document.getElementById('inp-staff-driver-bus');
+              if (uInp) uInp.value = d.username;
+              if (bInp) bInp.value = d.assigned_bus || '';
+            };
+            el.appendChild(chip);
+          });
+        }
       }
     }
   } catch (e) {
@@ -1339,7 +1574,7 @@ async function adminSaveAdminCredential() {
   const username = (document.getElementById('inp-staff-admin-user')?.value || '').trim();
   const password = document.getElementById('inp-staff-admin-pass')?.value || '';
   if (!username || password.length < 6) {
-    return alert('Admin username and password/PIN (min 6 chars) are required.');
+    return showInstBanner('Admin username and password/PIN (min 6 chars) are required.', true);
   }
   try {
     const res = await fetch(`${BACKEND_URL}/api/institution/admins/pin`, {
@@ -1349,13 +1584,13 @@ async function adminSaveAdminCredential() {
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
-      return alert(data.error || 'Failed to save admin credential.');
+      return showInstBanner(data.error || 'Failed to save admin credential.', true);
     }
     document.getElementById('inp-staff-admin-pass').value = '';
     await loadInstitutionStaffCredentials();
-    alert(data.message || 'Admin credential updated.');
+    showInstBanner(data.message || 'Admin credential updated.', false);
   } catch (err) {
-    alert('Network error saving admin credential.');
+    showInstBanner('Network error saving admin credential.', true);
   }
 }
 
@@ -1366,7 +1601,7 @@ async function adminSaveDriverCredential() {
   const password = document.getElementById('inp-staff-driver-pass')?.value || '';
   const assigned_bus = (document.getElementById('inp-staff-driver-bus')?.value || '').trim();
   if (!username || password.length < 6) {
-    return alert('Driver username and password/PIN (min 6 chars) are required.');
+    return showInstBanner('Driver username and password/PIN (min 6 chars) are required.', true);
   }
   try {
     const res = await fetch(`${BACKEND_URL}/api/institution/drivers/pin`, {
@@ -1376,13 +1611,13 @@ async function adminSaveDriverCredential() {
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
-      return alert(data.error || 'Failed to save driver credential.');
+      return showInstBanner(data.error || 'Failed to save driver credential.', true);
     }
     document.getElementById('inp-staff-driver-pass').value = '';
     await loadInstitutionStaffCredentials();
-    alert(data.message || 'Driver credential updated.');
+    showInstBanner(data.message || 'Driver credential updated.', false);
   } catch (err) {
-    alert('Network error saving driver credential.');
+    showInstBanner('Network error saving driver credential.', true);
   }
 }
 

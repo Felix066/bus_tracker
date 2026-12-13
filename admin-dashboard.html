@@ -1,16 +1,20 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <script src="js/storage-encrypt.js"></script>
 
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Admin Dashboard | Where Is My Bus</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css"
+    crossorigin="anonymous" referrerpolicy="no-referrer">
   <script src="js/icons.js?v=15"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" crossorigin="anonymous">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet" crossorigin="anonymous">
   <link rel="stylesheet" href="css/global.css">
   <link rel="stylesheet" href="css/dashboard.css">
   <style>
@@ -21,7 +25,8 @@
       --text: #0f172a;
       --text-muted: #64748b;
       --border: rgba(226, 232, 240, 0.6);
-      --accent: #4f46e5; /* Indigo */
+      --accent: #4f46e5;
+      /* Indigo */
       --accent-hover: #4338ca;
       --success: #10b981;
       --warning: #f59e0b;
@@ -34,14 +39,14 @@
       --shadow-soft: 0 20px 40px -15px rgba(15, 23, 42, 0.05);
       --shadow-hover: 0 25px 50px -12px rgba(15, 23, 42, 0.15);
       --glass-border: 1px solid rgba(255, 255, 255, 0.8);
-      --glass-bg: linear-gradient(135deg, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.4) 100%);
+      --glass-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.4) 100%);
     }
 
     body {
       background-color: var(--bg);
-      background-image: radial-gradient(at 0% 0%, hsla(253,16%,7%,0.03) 0, transparent 50%), 
-                        radial-gradient(at 50% 0%, hsla(225,39%,30%,0.03) 0, transparent 50%), 
-                        radial-gradient(at 100% 0%, hsla(339,49%,30%,0.03) 0, transparent 50%);
+      background-image: radial-gradient(at 0% 0%, hsla(253, 16%, 7%, 0.03) 0, transparent 50%),
+        radial-gradient(at 50% 0%, hsla(225, 39%, 30%, 0.03) 0, transparent 50%),
+        radial-gradient(at 100% 0%, hsla(339, 49%, 30%, 0.03) 0, transparent 50%);
       background-attachment: fixed;
       color: var(--text);
       font-family: var(--font-body);
@@ -83,13 +88,14 @@
       color: var(--text);
     }
 
-    .brand svg, .brand .svg-icon {
+    .brand svg,
+    .brand .svg-icon {
       width: 40px;
       height: auto;
       fill: var(--accent);
       transition: transform 0.3s ease;
     }
-    
+
     .brand:hover svg {
       transform: scale(1.05) rotate(-5deg);
     }
@@ -123,10 +129,10 @@
       height: 48px;
       border-radius: 50%;
       background: var(--surface-solid);
-      box-shadow: 0 2px 10px rgba(0,0,0,0.02);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
       border: 1px solid var(--border);
     }
-    
+
     .sos-btn:hover {
       background: var(--surface-solid);
       color: var(--accent);
@@ -149,11 +155,19 @@
       box-shadow: 0 4px 10px rgba(239, 68, 68, 0.4);
       animation: bounce-in 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
     }
-    
+
     @keyframes bounce-in {
-      0% { transform: scale(0); }
-      50% { transform: scale(1.2); }
-      100% { transform: scale(1); }
+      0% {
+        transform: scale(0);
+      }
+
+      50% {
+        transform: scale(1.2);
+      }
+
+      100% {
+        transform: scale(1);
+      }
     }
 
     .user-profile {
@@ -164,16 +178,16 @@
       background: var(--surface-solid);
       border-radius: 30px;
       border: 1px solid var(--border);
-      box-shadow: 0 2px 10px rgba(0,0,0,0.02);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
       transition: all 0.3s ease;
       cursor: pointer;
     }
-    
+
     .user-profile:hover {
-      box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
       border-color: rgba(226, 232, 240, 1);
     }
-    
+
     .avatar {
       width: 36px;
       height: 36px;
@@ -209,7 +223,7 @@
       padding: 8px 12px;
       border-radius: 10px;
     }
-    
+
     .logout-btn:hover {
       color: var(--danger);
       background: rgba(239, 68, 68, 0.1);
@@ -217,14 +231,13 @@
 
     /* Main Content */
     .main-container {
-      padding: 48px;
+      padding: 36px 40px 56px;
       max-width: 1440px;
       margin: 0 auto;
       width: 100%;
       box-sizing: border-box;
-      display: grid;
-      grid-template-columns: 1fr 380px;
-      gap: 32px;
+      display: flex;
+      flex-direction: column;
     }
 
     /* Header Area */
@@ -232,8 +245,57 @@
       display: flex;
       justify-content: space-between;
       align-items: flex-end;
-      margin-bottom: 32px;
-      grid-column: 1 / -1;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .institution-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      color: #3730a3;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      margin-bottom: 10px;
+    }
+
+    .institution-badge::before {
+      content: '\f19c';
+      font-family: 'Font Awesome 6 Free';
+      font-weight: 900;
+      font-size: 11px;
+    }
+
+    .btn-primary {
+      background: var(--btn-bg);
+      color: white;
+      border: none;
+      padding: 10px 18px;
+      border-radius: var(--input-radius);
+      font-weight: 600;
+      font-size: 14px;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.2s ease;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--btn-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
     }
 
     .header-title h1 {
@@ -259,7 +321,7 @@
     .search-wrapper {
       position: relative;
     }
-    
+
     .search-wrapper i {
       position: absolute;
       left: 18px;
@@ -281,7 +343,7 @@
       font-size: 14px;
       font-weight: 500;
       transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-      box-shadow: 0 2px 10px rgba(0,0,0,0.02);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
     }
 
     .search-bar:focus {
@@ -313,7 +375,7 @@
       transform: translateY(-2px);
       box-shadow: 0 8px 20px rgba(15, 23, 42, 0.3);
     }
-    
+
     .btn-add:active {
       transform: translateY(0);
     }
@@ -337,21 +399,24 @@
       position: relative;
       overflow: hidden;
     }
-    
+
     .stat-card::before {
       content: '';
       position: absolute;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background: linear-gradient(135deg, rgba(255,255,255,0.4) 0%, transparent 100%);
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.4) 0%, transparent 100%);
       opacity: 0;
       transition: opacity 0.4s ease;
     }
-    
+
     .stat-card:hover {
       transform: translateY(-6px);
       box-shadow: var(--shadow-hover);
     }
-    
+
     .stat-card:hover::before {
       opacity: 1;
     }
@@ -389,24 +454,129 @@
       line-height: 1;
     }
 
-    .card-blue .stat-icon { background: linear-gradient(135deg, rgba(79, 70, 229, 0.1) 0%, rgba(79, 70, 229, 0.05) 100%); color: var(--accent); }
-    .card-green .stat-icon { background: linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(16, 185, 129, 0.05) 100%); color: var(--success); }
-    .card-orange .stat-icon { background: linear-gradient(135deg, rgba(245, 158, 11, 0.1) 0%, rgba(245, 158, 11, 0.05) 100%); color: var(--warning); }
+    .card-blue .stat-icon {
+      background: linear-gradient(135deg, rgba(79, 70, 229, 0.1) 0%, rgba(79, 70, 229, 0.05) 100%);
+      color: var(--accent);
+    }
+
+    .card-green .stat-icon {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(16, 185, 129, 0.05) 100%);
+      color: var(--success);
+    }
+
+    .card-orange .stat-icon {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.1) 0%, rgba(245, 158, 11, 0.05) 100%);
+      color: var(--warning);
+    }
 
     /* Table Section */
     .content-left {
       display: flex;
       flex-direction: column;
-      gap: 32px;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .fleet-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 14px 18px;
+      border-radius: 18px;
+      background: var(--surface-solid);
+      border: var(--glass-border);
+      box-shadow: var(--shadow-soft);
+    }
+
+    .fleet-search-box {
+      position: relative;
+      flex: 1 1 220px;
+      min-width: 180px;
+    }
+
+    .fleet-search-box i {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      font-size: 13px;
+      pointer-events: none;
+    }
+
+    .fleet-search-input {
+      width: 100%;
+      box-sizing: border-box;
+      height: 40px;
+      padding: 0 14px 0 38px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      background: #f8fafc;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      transition: all 0.2s ease;
+    }
+
+    .fleet-search-input:focus {
+      background: #ffffff;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+      outline: none;
+    }
+
+    .fleet-filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .fleet-filter-pill {
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: var(--text-muted);
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      font-family: inherit;
+    }
+
+    .fleet-filter-pill:hover {
+      border-color: #cbd5e1;
+      color: var(--text);
+    }
+
+    .fleet-filter-pill.active {
+      background: var(--btn-bg);
+      border-color: var(--btn-bg);
+      color: #ffffff;
+    }
+
+    .fleet-count-pill {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      padding: 4px 10px;
+      background: #f1f5f9;
+      border-radius: 999px;
+      white-space: nowrap;
     }
 
     .table-container {
       border-radius: var(--card-radius);
-      overflow: hidden;
+      overflow-x: auto;
       padding: 0;
       background: var(--surface-solid);
       box-shadow: var(--shadow-soft);
       border: var(--glass-border);
+      flex: 1;
     }
 
     table {
@@ -435,15 +605,15 @@
       border-bottom: 1px solid var(--border);
       transition: background 0.3s ease;
     }
-    
+
     tbody tr {
       transition: all 0.3s ease;
     }
-    
+
     tbody tr:hover {
       background: #f8fafc;
     }
-    
+
     tbody tr:last-child td {
       border-bottom: none;
     }
@@ -453,7 +623,7 @@
       align-items: center;
       gap: 16px;
     }
-    
+
     .bus-icon {
       width: 44px;
       height: 44px;
@@ -501,10 +671,32 @@
       box-shadow: 0 2px 8px rgba(16, 185, 129, 0.2);
     }
 
-    .btn-inline-save:hover { 
-      background: #059669; 
+    .btn-inline-save:hover {
+      background: #059669;
       transform: translateY(-1px);
       box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+    }
+
+    .btn-inline-cancel {
+      background: #f1f5f9;
+      color: var(--text-muted);
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      width: 34px;
+      height: 36px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+    }
+
+    .btn-inline-cancel:hover {
+      background: #fee2e2;
+      color: var(--danger);
+      border-color: #fecaca;
     }
 
     .driver-name-display {
@@ -547,26 +739,54 @@
       text-transform: uppercase;
       letter-spacing: 0.5px;
     }
-    
+
     .status-pill .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
     }
 
-    .status-active { background: rgba(16, 185, 129, 0.1); color: var(--success); }
-    .status-active .dot { background: var(--success); box-shadow: 0 0 8px rgba(16,185,129,0.6); animation: pulse-dot 2s infinite; }
-    
-    .status-offline { background: rgba(100, 116, 139, 0.1); color: var(--text-muted); }
-    .status-offline .dot { background: var(--text-muted); }
-    
-    .status-idle { background: rgba(245, 158, 11, 0.1); color: var(--warning); }
-    .status-idle .dot { background: var(--warning); }
-    
+    .status-active {
+      background: rgba(16, 185, 129, 0.1);
+      color: var(--success);
+    }
+
+    .status-active .dot {
+      background: var(--success);
+      box-shadow: 0 0 8px rgba(16, 185, 129, 0.6);
+      animation: pulse-dot 2s infinite;
+    }
+
+    .status-offline {
+      background: rgba(100, 116, 139, 0.1);
+      color: var(--text-muted);
+    }
+
+    .status-offline .dot {
+      background: var(--text-muted);
+    }
+
+    .status-idle {
+      background: rgba(245, 158, 11, 0.1);
+      color: var(--warning);
+    }
+
+    .status-idle .dot {
+      background: var(--warning);
+    }
+
     @keyframes pulse-dot {
-      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4); }
-      70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+      0% {
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4);
+      }
+
+      70% {
+        box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+      }
+
+      100% {
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+      }
     }
 
     /* Actions */
@@ -592,11 +812,11 @@
       background: #f1f5f9;
       color: var(--text-muted);
     }
-    
-    .btn-edit-row:hover { 
-      background: var(--text); 
-      color: white; 
-      transform: translateY(-2px); 
+
+    .btn-edit-row:hover {
+      background: var(--text);
+      color: white;
+      transform: translateY(-2px);
       box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
     }
 
@@ -604,11 +824,11 @@
       background: rgba(239, 68, 68, 0.1);
       color: var(--danger);
     }
-    
-    .btn-remove:hover { 
-      background: var(--danger); 
-      color: white; 
-      transform: translateY(-2px); 
+
+    .btn-remove:hover {
+      background: var(--danger);
+      color: white;
+      transform: translateY(-2px);
       box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
     }
 
@@ -616,37 +836,50 @@
     .content-right {
       display: flex;
       flex-direction: column;
+      min-width: 0;
+      position: relative;
+      min-height: 480px;
     }
 
     .logs-section {
       border-radius: var(--card-radius);
-      padding: 32px;
-      height: calc(100vh - 200px);
+      padding: 24px;
+      flex: 1;
       display: flex;
       flex-direction: column;
-      position: sticky;
-      top: 100px;
+      box-sizing: border-box;
+      background: var(--surface-solid);
+      border: var(--glass-border);
+      box-shadow: var(--shadow-soft);
+    }
+
+    @media (min-width: 1025px) {
+      .logs-section {
+        position: absolute;
+        inset: 0;
+      }
     }
 
     .logs-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 24px;
-      padding-bottom: 20px;
+      margin-bottom: 16px;
+      padding-bottom: 14px;
       border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
 
     .logs-header h3 {
       margin: 0;
-      font-size: 18px;
+      font-size: 17px;
       font-weight: 800;
       color: var(--text);
       display: flex;
       align-items: center;
       gap: 10px;
     }
-    
+
     .logs-header h3 i {
       color: var(--accent);
     }
@@ -662,40 +895,47 @@
       padding: 6px 12px;
       border-radius: 8px;
     }
-    
-    .btn-clear-logs:hover { 
-      color: var(--danger); 
+
+    .btn-clear-logs:hover {
+      color: var(--danger);
       background: rgba(239, 68, 68, 0.1);
     }
 
     .log-list {
-      flex-grow: 1;
+      flex: 1 1 0;
+      min-height: 0;
       overflow-y: auto;
       font-size: 13px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
-      padding-right: 8px;
+      gap: 12px;
+      padding-right: 6px;
     }
-    
-    .log-list::-webkit-scrollbar { width: 4px; }
-    .log-list::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+
+    .log-list::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    .log-list::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 10px;
+    }
 
     .log-item {
-      padding: 16px;
-      background: var(--surface-solid);
-      border-radius: 16px;
+      padding: 13px 15px;
+      background: #f8fafc;
+      border-radius: 14px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
       color: var(--text-muted);
       border: 1px solid var(--border);
-      box-shadow: 0 2px 10px rgba(0,0,0,0.01);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.01);
       transition: transform 0.2s ease;
     }
-    
+
     .log-item:hover {
-      transform: translateX(4px);
+      transform: translateX(3px);
       border-color: #cbd5e1;
     }
 
@@ -703,43 +943,44 @@
       color: var(--text);
       font-weight: 600;
       line-height: 1.4;
+      word-break: break-word;
     }
-    
+
     .log-item span.log-time {
       font-size: 11px;
-      font-weight: 500;
+      font-weight: 600;
+      color: var(--text-muted);
       display: flex;
       align-items: center;
-      gap: 4px;
-    }
-    
-    .log-item span.log-time::before {
-      content: '\f017';
-      font-family: 'Font Awesome 6 Free';
-      font-weight: 400;
+      gap: 5px;
     }
 
     /* Tabs Navigation */
     .tabs-nav {
       display: flex;
       gap: 8px;
-      margin-bottom: 32px;
-      grid-column: 1 / -1;
+      margin-bottom: 28px;
       border-bottom: 1px solid var(--border);
       padding-bottom: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
     }
+    .tabs-nav::-webkit-scrollbar { display: none; }
 
     .tab-btn {
       background: transparent;
       border: none;
-      padding: 16px 28px;
+      padding: 14px 22px;
       font-size: 15px;
       font-weight: 700;
       color: var(--text-muted);
       cursor: pointer;
       position: relative;
-      transition: color 0.3s ease;
+      transition: color 0.25s ease;
       letter-spacing: -0.2px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-family: inherit;
     }
 
     .tab-btn:hover {
@@ -764,22 +1005,258 @@
 
     .tab-content {
       display: none;
-      grid-column: 1 / -1;
-      gap: 30px;
       width: 100%;
     }
 
     #tab-fleet.active {
       display: grid;
-      grid-template-columns: 1fr 350px;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 24px;
+      align-items: stretch;
     }
 
-    #tab-analytics.active {
-      display: block;
+    #tab-fleet .stats-grid {
+      grid-column: 1 / -1;
+      margin-bottom: 4px;
     }
 
-    #tab-destination.active {
-      display: block;
+    #tab-analytics.active,
+    #tab-destination.active,
+    #tab-institution.active {
+      display: block !important;
+      width: 100%;
+    }
+
+    /* Trip Analytics & History Header */
+    .content-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      background: var(--surface-solid);
+      border: var(--glass-border);
+      border-radius: var(--card-radius);
+      padding: 24px 28px;
+      box-shadow: var(--shadow-soft);
+    }
+
+    .content-header h2 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.4px;
+      color: var(--text);
+    }
+
+    .content-header .subtitle {
+      margin: 4px 0 0;
+      font-size: 14px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .analytics-actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .btn-danger-soft {
+      padding: 10px 16px;
+      border-radius: var(--input-radius);
+      font-weight: 600;
+      font-size: 14px;
+      font-family: inherit;
+      background: rgba(239, 68, 68, 0.1);
+      color: var(--danger);
+      border: 1px solid rgba(239, 68, 68, 0.22);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.2s ease;
+    }
+
+    .btn-danger-soft:hover {
+      background: rgba(239, 68, 68, 0.16);
+    }
+
+    /* Institution Grid & Cards */
+    .institution-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+      width: 100%;
+      align-items: start;
+    }
+
+    .inst-card {
+      border-radius: var(--card-radius);
+      padding: 26px;
+      background: var(--surface-solid);
+      border: var(--glass-border);
+      box-shadow: var(--shadow-soft);
+      min-width: 0;
+    }
+
+    .inst-kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .inst-kv-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 14px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+
+    .inst-kv-row:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    .inst-kv-label {
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .inst-kv-val {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      text-align: right;
+      word-break: break-word;
+    }
+
+    .inst-edit-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .inst-edit-grid .full {
+      grid-column: 1 / -1;
+    }
+
+    .inst-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      font-size: 13px;
+      font-family: inherit;
+      color: var(--text);
+      background: #ffffff;
+    }
+
+    .inst-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+      outline: none;
+    }
+
+    .pin-input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .pin-input-wrap input {
+      padding-right: 40px !important;
+    }
+
+    .pin-toggle-btn {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      width: 30px;
+      height: 30px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      border-radius: 6px;
+    }
+
+    .pin-toggle-btn:hover {
+      background: #f1f5f9;
+      color: var(--text);
+    }
+
+    .staff-subtabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      background: #f1f5f9;
+      border-radius: 12px;
+      margin-bottom: 16px;
+    }
+
+    .staff-subtab-btn {
+      border: none;
+      background: transparent;
+      padding: 9px 12px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.2s ease;
+    }
+
+    .staff-subtab-btn.active {
+      background: #ffffff;
+      color: var(--text);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+
+    .staff-form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .staff-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 4px 6px 0 0;
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+
+    .staff-chip:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: #eef2ff;
+    }
+
+    .dest-coords-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
     }
 
     /* Toggle Switch */
@@ -806,7 +1283,7 @@
       background-color: #cbd5e1;
       transition: .4s cubic-bezier(0.4, 0, 0.2, 1);
       border-radius: 28px;
-      box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+      box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.1);
     }
 
     .slider:before {
@@ -819,14 +1296,14 @@
       background-color: white;
       transition: .4s cubic-bezier(0.4, 0, 0.2, 1);
       border-radius: 50%;
-      box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
     }
 
-    input:checked + .slider {
+    input:checked+.slider {
       background-color: var(--success);
     }
 
-    input:checked + .slider:before {
+    input:checked+.slider:before {
       transform: translateX(24px);
     }
 
@@ -844,25 +1321,25 @@
       grid-column: 1 / -1;
       transition: all 0.3s ease;
     }
-    
+
     .global-access-card:hover {
       box-shadow: var(--shadow-hover);
     }
 
-    .global-access-info h3 { 
-      margin: 0 0 8px; 
-      font-size: 20px; 
-      color: var(--text); 
-      font-weight: 800; 
+    .global-access-info h3 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      color: var(--text);
+      font-weight: 800;
       letter-spacing: -0.5px;
     }
-    
-    .global-access-info p { 
-      margin: 0; 
-      color: var(--text-muted); 
-      font-size: 15px; 
-      max-width: 500px; 
-      line-height: 1.6; 
+
+    .global-access-info p {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 15px;
+      max-width: 500px;
+      line-height: 1.6;
     }
 
     .user-management-grid {
@@ -882,22 +1359,28 @@
 
     /* Master Edit Modal */
     .modal {
-      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
       background: rgba(15, 23, 42, 0.4);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
-      display: flex; align-items: center; justify-content: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       z-index: 9999;
       opacity: 0;
       visibility: hidden;
       transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
     }
-    
+
     .modal:not(.hidden) {
       opacity: 1;
       visibility: visible;
     }
-    
+
     .modal:not(.hidden) .modal-box {
       transform: translateY(0) scale(1);
     }
@@ -913,17 +1396,23 @@
       flex-direction: column;
       transform: translateY(30px) scale(0.95);
       transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-      border: 1px solid rgba(255,255,255,0.8);
+      border: 1px solid rgba(255, 255, 255, 0.8);
     }
 
     .modal-header {
       padding: 24px 30px;
       border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
     }
 
-    .modal-header h3 { margin: 0; font-size: 20px; font-weight: 800; }
-    
+    .modal-header h3 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+    }
+
     .modal-close {
       background: #f1f5f9;
       border: none;
@@ -938,8 +1427,12 @@
       justify-content: center;
       transition: all 0.2s;
     }
-    .modal-close:hover { background: #e2e8f0; color: var(--text); }
-    
+
+    .modal-close:hover {
+      background: #e2e8f0;
+      color: var(--text);
+    }
+
     .modal-body {
       padding: 30px;
       overflow-y: auto;
@@ -956,26 +1449,29 @@
       align-items: center;
       gap: 8px;
     }
-    
+
     .form-section-title::after {
       content: '';
       flex: 1;
       height: 1px;
       background: var(--border);
     }
-    
+
     .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 16px;
       margin-bottom: 30px;
     }
-    
+
     .form-group.full-width {
       grid-column: 1 / -1;
     }
 
-    .form-group { margin-bottom: 0; }
+    .form-group {
+      margin-bottom: 0;
+    }
+
     .form-group label {
       display: block;
       font-size: 13px;
@@ -983,7 +1479,7 @@
       margin-bottom: 8px;
       font-weight: 600;
     }
-    
+
     .form-group input {
       width: 100%;
       background: #f8fafc;
@@ -996,22 +1492,27 @@
       font-weight: 500;
       transition: all 0.2s;
     }
-    
+
     .form-group input:focus {
       background: #ffffff;
       border-color: var(--accent);
-      box-shadow: 0 0 0 4px rgba(37,99,235,0.1);
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.1);
       outline: none;
     }
-    
-    .file-input-wrapper { display: flex; align-items: center; gap: 10px; }
+
+    .file-input-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
     .file-input-wrapper input[type="file"] {
       padding: 10px;
       background: #f8fafc;
       border: 1px dashed #cbd5e1;
       cursor: pointer;
     }
-    
+
     .btn-remove-photo {
       background: rgba(239, 68, 68, 0.1);
       color: var(--danger);
@@ -1025,16 +1526,23 @@
       justify-content: center;
       transition: all 0.2s;
     }
-    .btn-remove-photo:hover { background: var(--danger); color: white; }
+
+    .btn-remove-photo:hover {
+      background: var(--danger);
+      color: white;
+    }
 
     .modal-footer {
       padding: 24px 30px;
       border-top: 1px solid var(--border);
-      display: flex; justify-content: flex-end; gap: 12px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 12px;
       background: #f8fafc;
-      border-bottom-left-radius: 24px; border-bottom-right-radius: 24px;
+      border-bottom-left-radius: 24px;
+      border-bottom-right-radius: 24px;
     }
-    
+
     .btn-save {
       background: var(--accent);
       color: white;
@@ -1047,8 +1555,12 @@
       transition: all 0.2s;
       box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
     }
-    .btn-save:hover { background: var(--accent-hover); transform: translateY(-1px); }
-    
+
+    .btn-save:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+    }
+
     .btn-cancel {
       background: white;
       color: var(--text);
@@ -1060,7 +1572,10 @@
       font-size: 14px;
       transition: all 0.2s;
     }
-    .btn-cancel:hover { background: #f1f5f9; }
+
+    .btn-cancel:hover {
+      background: #f1f5f9;
+    }
 
     /* SOS Banner Override */
     #sos-banner {
@@ -1074,155 +1589,276 @@
       animation: pulse-red 2s infinite;
       z-index: 100;
     }
-    @keyframes pulse-red { 0% { background: #ef4444; } 50% { background: #b91c1c; } 100% { background: #ef4444; } }
+
+    @keyframes pulse-red {
+      0% {
+        background: #ef4444;
+      }
+
+      50% {
+        background: #b91c1c;
+      }
+
+      100% {
+        background: #ef4444;
+      }
+    }
 
     @media (max-width: 1024px) {
       .main-container {
-        grid-template-columns: 1fr;
+        padding: 24px 20px 40px;
       }
-      /* Fix specificity bug so fleet list & activity logs stack instead of squishing side-by-side */
+
+      /* Stack fleet list & activity logs instead of squishing side-by-side */
       #tab-fleet.active {
         grid-template-columns: 1fr;
       }
+
       .content-right {
-        margin-bottom: 30px;
+        position: static;
+        min-height: auto;
+        margin-bottom: 16px;
       }
+
       .logs-section {
+        position: static;
         height: auto;
-        max-height: 400px;
+        max-height: 440px;
+      }
+      .institution-grid {
+        grid-template-columns: 1fr;
       }
     }
 
     @media (max-width: 768px) {
       .navbar {
-        padding: 12px 16px;
+        padding: 10px 16px;
         height: auto;
-        flex-direction: column;
-        gap: 12px;
+        min-height: 60px;
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 10px;
       }
+      .brand {
+        gap: 10px;
+      }
+      .brand-text {
+        font-size: 16px;
+      }
+
       .nav-right {
-        width: 100%;
-        justify-content: space-between;
+        width: auto;
+        gap: 10px;
       }
+      .sos-btn {
+        width: 40px;
+        height: 40px;
+        font-size: 17px;
+      }
+      .user-profile {
+        padding: 4px 10px 4px 4px;
+        gap: 8px;
+      }
+      .avatar {
+        width: 30px;
+        height: 30px;
+        font-size: 13px;
+      }
+      .user-greeting {
+        display: none;
+      }
+      .logout-btn {
+        padding: 8px 10px;
+        font-size: 13px;
+      }
+      .main-container {
+        padding: 16px 14px 36px;
+      }
+
       .admin-header {
         flex-direction: column;
-        align-items: flex-start;
-        gap: 16px;
-        margin-bottom: 24px;
+        align-items: stretch;
+        gap: 14px;
+        margin-bottom: 18px;
       }
+
       .header-title h1 {
         font-size: 24px;
       }
-      .tabs-nav {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        gap: 4px;
-        scrollbar-width: none;
+      .header-title p {
+        font-size: 14px;
       }
-      .tabs-nav::-webkit-scrollbar {
+      .header-actions {
+        width: 100%;
+      }
+      .btn-add {
+        width: 100%;
+        justify-content: center;
+        height: 44px;
+      }
+
+      .tabs-nav {
+        gap: 6px;
+        margin-bottom: 18px;
+        padding-bottom: 8px;
+        border-bottom: none;
+      }
+
+
+      .tab-btn {
+        padding: 10px 14px;
+        font-size: 13px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.85);
+        border: 1px solid var(--border);
+      }
+
+      .tab-btn.active {
+        background: var(--btn-bg);
+        color: #ffffff;
+        border-color: var(--btn-bg);
+      }
+      .tab-btn.active::after {
         display: none;
       }
-      .tab-btn {
-        flex: 1 1 0;
-        min-width: 100px;
-        justify-content: center;
-        text-align: center;
-        padding: 12px 6px;
-        font-size: 13px;
-        white-space: nowrap;
+      .stats-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 12px;
       }
-      /* Prevent inline edit inputs from overflowing card on mobile */
+      .stat-card {
+        padding: 14px 10px;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+        border-radius: 18px;
+      }
+      .stat-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        font-size: 15px;
+      }
+      .stat-info h4 {
+        font-size: 11px;
+        line-height: 1.2;
+      }
+      .stat-info .value {
+        font-size: 22px;
+        margin-top: 2px;
+      }
+      .fleet-toolbar {
+        padding: 12px;
+        gap: 10px;
+      }
+      .fleet-search-box {
+        flex: 1 1 100%;
+      }
+      .content-header {
+        padding: 18px;
+      }
+      .inst-card, .dest-card {
+        padding: 18px !important;
+        border-radius: 18px !important;
+      }
+      .inst-kv-row {
+        flex-direction: column;
+        gap: 4px;
+      }
+      .inst-kv-val {
+        text-align: left;
+      }
+      .inst-edit-grid, .staff-form-grid, .dest-coords-grid, .form-grid {
+        grid-template-columns: 1fr;
+      }
       .inline-input {
         width: 100% !important;
-        max-width: 120px !important;
+        max-width: 140px !important;
         padding: 8px 10px !important;
         font-size: 13px !important;
         height: auto !important;
       }
+
       .btn-inline-save {
         padding: 8px 12px !important;
         font-size: 12px !important;
-        margin-left: 6px !important;
+        margin-left: 4px !important;
       }
-      .header-actions {
-        width: 100%;
-        flex-direction: column;
+
+      /* Responsive Card Table Styles */
+      .table-container {
+        background: transparent;
+        border: none;
+        box-shadow: none;
+        overflow: visible;
       }
-      .search-wrapper, .search-bar, .btn-add {
-        width: 100%;
-      }
-      .stats-grid {
-        grid-template-columns: 1fr;
-        gap: 16px;
-      }
-      .form-grid {
-        grid-template-columns: 1fr;
-      }
-      .main-container {
-        padding: 16px;
-      }
-      .tab-content.active {
-        grid-template-columns: 1fr;
-        gap: 20px;
-      }
-      .global-access-card {
-        flex-direction: column;
-        gap: 16px;
-        align-items: flex-start;
-      }
-      /* Responsive Table Styles */
-      .table-container table, 
-      .table-container thead, 
-      .table-container tbody, 
-      .table-container th, 
-      .table-container td, 
+      .table-container table,
+      .table-container thead,
+      .table-container tbody,
+      .table-container th,
+      .table-container td,
       .table-container tr {
         display: block;
       }
+
       .table-container thead tr {
         display: none;
       }
+
       .table-container tr {
-        margin-bottom: 16px;
-        background: rgba(255, 255, 255, 0.6);
-        border-radius: 12px;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+        margin-bottom: 12px;
+        background: var(--surface-solid);
+        border-radius: 16px;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
         border: 1px solid var(--border);
+        overflow: hidden;
       }
+
       .table-container td {
         border: none !important;
-        position: relative;
-        padding: 12px 16px 12px 45% !important;
+        padding: 11px 14px !important;
         text-align: right;
         display: flex;
-        justify-content: flex-end;
+        justify-content: space-between;
         align-items: center;
-        border-bottom: 1px solid rgba(226, 232, 240, 0.4) !important;
+        gap: 12px;
+        border-bottom: 1px solid rgba(226, 232, 240, 0.55) !important;
       }
+
       .table-container td:last-child {
         border-bottom: none !important;
       }
+
       .table-container td::before {
         content: attr(data-label);
-        position: absolute;
-        left: 16px;
-        width: 40%;
+        position: static;
+        flex: 0 0 auto;
         text-align: left;
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 700;
         color: var(--text-muted);
         text-transform: uppercase;
-        top: 50%;
-        transform: translateY(-50%);
+        letter-spacing: 0.4px;
       }
-      .bus-id-cell, .driver-name-display, .actions-cell {
+
+      .bus-id-cell,
+      .driver-name-display,
+      .actions-cell {
         justify-content: flex-end;
+      }
+      .modal-box {
+        width: 94%;
+        max-height: 90vh;
+        overflow-y: auto;
+      }
+      .modal-footer {
+        padding: 16px 20px;
       }
     }
   </style>
   <!-- session-protection runs below after supabase-client.js defines BACKEND_URL -->
 </head>
+
 <body>
 
   <!-- SOS Banner -->
@@ -1231,8 +1867,10 @@
   <!-- NAVBAR -->
   <nav class="navbar glass">
     <div class="brand">
-      <div style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 10px; overflow: hidden; background: rgba(79, 70, 229, 0.1);">
-        <img src="icons/icon-192.png" alt="Where Is My Bus Logo" style="width: 36px; height: 36px; object-fit: contain;">
+      <div
+        style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 10px; overflow: hidden; background: rgba(79, 70, 229, 0.1);">
+        <img src="icons/icon-192.png" alt="Where Is My Bus Logo"
+          style="width: 36px; height: 36px; object-fit: contain;">
       </div>
       <span class="brand-text">Where Is My Bus Admin</span>
     </div>
@@ -1241,6 +1879,11 @@
         <i class="fas fa-bell"></i>
         <div id="sos-badge">0</div>
       </a>
+
+      <div class="user-profile" onclick="switchTab('institution')" title="Institution Settings">
+        <div class="avatar" id="admin-avatar">A</div>
+        <span class="user-greeting" id="admin-name-display">Admin</span>
+      </div>
 
       <button class="logout-btn" onclick="logoutAdmin()">
         <i class="fas fa-sign-out-alt"></i> Logout
@@ -1251,6 +1894,7 @@
   <main class="main-container">
     <div class="admin-header">
       <div class="header-title">
+        <div class="institution-badge" id="header-institution-name" style="display: none;"></div>
         <h1>Dashboard Overview</h1>
         <p>Manage fleet operations, drivers, and system access.</p>
       </div>
@@ -1263,10 +1907,10 @@
 
     <!-- TABS NAVIGATION -->
     <div class="tabs-nav">
-      <button class="tab-btn active" onclick="switchTab('fleet')">Fleet Overview</button>
-      <button class="tab-btn" onclick="switchTab('analytics')">Trip Analytics</button>
-      <button class="tab-btn" onclick="switchTab('destination')">🗺 Destination</button>
-      <button class="tab-btn" onclick="switchTab('institution')"><i class="fas fa-building-columns" style="margin-right: 6px;"></i> Institution</button>
+      <button class="tab-btn active" data-tab="fleet" onclick="switchTab('fleet', this)"><i class="fas fa-bus" style="margin-right: 6px;"></i> Fleet Overview</button>
+      <button class="tab-btn" data-tab="analytics" onclick="switchTab('analytics', this)"><i class="fas fa-clock-rotate-left" style="margin-right: 6px;"></i> Trip History</button>
+      <button class="tab-btn" data-tab="destination" onclick="switchTab('destination', this)"><i class="fas fa-map-pin" style="margin-right: 6px;"></i> Destination</button>
+      <button class="tab-btn" data-tab="institution" onclick="switchTab('institution', this)"><i class="fas fa-building-columns" style="margin-right: 6px;"></i> Institution</button>
     </div>
 
     <!-- TAB: FLEET OVERVIEW -->
@@ -1275,81 +1919,101 @@
         <div class="stat-card glass card-blue">
           <div class="stat-icon"><i class="fas fa-bus-alt"></i></div>
           <div class="stat-info">
-            <h4>Total Fleet</h4> 
-          <div class="value" id="stat-total-buses">-</div>
+            <h4>Total Fleet</h4>
+            <div class="value" id="stat-total-buses">-</div>
+          </div>
+        </div>
+        <div class="stat-card glass card-green">
+          <div class="stat-icon"><i class="fas fa-user-check"></i></div>
+          <div class="stat-info">
+            <h4>Online Drivers</h4>
+            <div class="value" id="stat-active-drivers">-</div>
+          </div>
+        </div>
+        <div class="stat-card glass card-orange">
+          <div class="stat-icon"><i class="fas fa-route"></i></div>
+          <div class="stat-info">
+            <h4>Active Buses</h4>
+            <div class="value" id="stat-routes">-</div>
+          </div>
+        </div>
+        <div class="stat-card glass card-orange">
+          <div class="stat-icon"><i class="fas fa-route"></i></div>
+          <div class="stat-info">
+            <h4>Active Routes</h4>
+            <div class="value" id="stat-routes">-</div>
+          </div>
         </div>
       </div>
-      <div class="stat-card glass card-green">
-        <div class="stat-icon"><i class="fas fa-steering-wheel"></i></div>
-        <div class="stat-info">
-          <h4>Active Drivers</h4>
-          <div class="value" id="stat-active-drivers">-</div>
-        </div>
-      </div>
-      <div class="stat-card glass card-orange">
-        <div class="stat-icon"><i class="fas fa-route"></i></div>
-        <div class="stat-info">
-          <h4>Active Routes</h4>
-          <div class="value" id="stat-routes">-</div>
-        </div>
-      </div>
-    </div>
 
-    <!-- Left Content: Table -->
-    <div class="content-left">
-      <div class="table-container glass">
-        <table>
-          <thead>
-            <tr>
-              <th>Bus ID</th>
-              <th>Assigned Driver</th>
-              <th>Phone Number</th>
-              <th>Status</th>
-              <th style="text-align: right;">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="bus-table-body">
+      <!-- Left Content: Toolbar + Table -->
+      <div class="content-left">
+        <div class="fleet-toolbar">
+          <div class="fleet-search-box">
+            <i class="fas fa-search"></i>
+            <input type="text" id="filterFleet" class="fleet-search-input" placeholder="Search bus ID, driver, route, phone..." oninput="filterBuses()">
+          </div>
+          <div class="fleet-filter-pills">
+            <button type="button" class="fleet-filter-pill active" onclick="setFleetStatusFilter('all', this)">All</button>
+            <button type="button" class="fleet-filter-pill" onclick="setFleetStatusFilter('active', this)">On Trip</button>
+            <button type="button" class="fleet-filter-pill" onclick="setFleetStatusFilter('idle', this)">Standby</button>
+            <button type="button" class="fleet-filter-pill" onclick="setFleetStatusFilter('offline', this)">Offline</button>
+            <span class="fleet-count-pill" id="fleet-count-label">-</span>
+          </div>
+        </div>
+
+        <div class="table-container glass">
+          <table>
+            <thead>
+              <tr>
+                <th>Bus ID</th>
+                <th>Assigned Driver</th>
+                <th>Phone Number</th>
+                <th>Status</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="bus-table-body">
+              <!-- Rendered via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Right Content: Activity Logs / History -->
+      <div class="content-right">
+        <div class="logs-section">
+          <div class="logs-header">
+            <h3><i class="fas fa-history"></i> Activity History</h3>
+            <button class="btn-clear-logs" onclick="clearAdminLogs()">Clear</button>
+          </div>
+          <div class="log-list" id="log-list">
             <!-- Rendered via JS -->
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Right Content: Logs -->
-    <div class="content-right">
-      <div class="logs-section glass">
-        <div class="logs-header">
-          <h3><i class="fas fa-history text-accent"></i> Activity Log</h3>
-          <button class="btn-clear-logs" onclick="clearAdminLogs()">Clear</button>
-        </div>
-        <div class="log-list" id="log-list">
-          <!-- Rendered via JS -->
+          </div>
         </div>
       </div>
-    </div>
     </div>
     <!-- END TAB: FLEET OVERVIEW -->
 
-    <!-- User Access Management tab removed - all Google users are allowed -->
-    
-    <!-- TAB: TRIP ANALYTICS -->
+    <!-- TAB: TRIP ANALYTICS / HISTORY -->
     <div id="tab-analytics" class="tab-content">
       <div class="content-header">
         <div>
-          <h2>Trip Analytics</h2>
-          <p class="subtitle">View historical data and route performance</p>
+          <h2>Trip History &amp; Analytics</h2>
+          <p class="subtitle">Completed trips, route durations, and driver run logs for your institution.</p>
         </div>
-        <div style="display: flex; gap: 12px; align-items: center;">
-          <button onclick="clearAnalyticsData()" style="padding: 10px 16px; border-radius: 8px; font-weight: 600; background: rgba(239, 68, 68, 0.1); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.2); cursor: pointer; display: flex; align-items: center; gap: 8px; transition: all 0.2s;">
-            <i class="fas fa-trash"></i> Clear Data
+        <div class="analytics-actions">
+          <span class="fleet-count-pill" id="analytics-total-count">0 trips</span>
+          <button type="button" class="btn-danger-soft" onclick="clearAnalyticsData()">
+            <i class="fas fa-trash"></i> Clear History
           </button>
-          <button class="btn-primary" onclick="loadAnalyticsData()" style="padding: 10px 16px; border-radius: 8px; font-weight: 600;">
+          <button type="button" class="btn-primary" onclick="loadAnalyticsData()">
             <i class="fas fa-sync-alt"></i> Refresh Data
           </button>
         </div>
       </div>
 
-      <div class="table-container glass" style="padding: 0; overflow: hidden; margin-top: 24px;">
+      <div class="table-container glass" style="padding: 0; margin-top: 20px;">
         <table>
           <thead>
             <tr>
@@ -1361,7 +2025,7 @@
             </tr>
           </thead>
           <tbody id="analytics-table-body">
-            <tr><td colspan="5" style="text-align: center; padding: 32px; color: var(--text-muted);">Loading analytics data...</td></tr>
+            <tr><td colspan="5" style="text-align: center; padding: 32px; color: var(--text-muted);">Loading trip history...</td></tr>
           </tbody>
         </table>
       </div>
@@ -1369,41 +2033,45 @@
     <!-- END TAB: TRIP ANALYTICS -->
 
     <!-- TAB: DESTINATION MANAGEMENT -->
-    <div id="tab-destination" class="tab-content" style="display:none;">
+    <div id="tab-destination" class="tab-content">
       <div style="max-width:760px;">
 
         <!-- Current Destination Preview -->
-        <div id="dest-current-card" style="background:rgba(255,255,255,0.88);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(226,232,240,0.9);border-radius:24px;padding:28px 32px;margin-bottom:28px;box-shadow:0 8px 30px -10px rgba(15,23,42,0.08);position:relative;overflow:hidden;">
+        <div id="dest-current-card" class="dest-card" style="background:rgba(255,255,255,0.88);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(226,232,240,0.9);border-radius:24px;padding:28px 32px;margin-bottom:24px;box-shadow:0 8px 30px -10px rgba(15,23,42,0.08);position:relative;overflow:hidden;">
           <div style="position:absolute;top:0;left:0;right:0;height:4px;background:linear-gradient(90deg,#059669,#34d399);"></div>
           <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#059669;margin-bottom:12px;display:flex;align-items:center;gap:8px;"><i class="fas fa-flag-checkered"></i> Current Active Destination</div>
-          <div id="dest-preview-name" style="font-size:26px;font-weight:800;color:#1e293b;letter-spacing:-0.5px;margin-bottom:6px;">Loading...</div>
+          <div id="dest-preview-name" style="font-size:24px;font-weight:800;color:#1e293b;letter-spacing:-0.5px;margin-bottom:6px;">Loading...</div>
           <div id="dest-preview-coords" style="font-size:13px;color:#64748b;font-weight:600;">Fetching coordinates...</div>
           <div id="dest-preview-by" style="font-size:12px;color:#94a3b8;margin-top:8px;"></div>
         </div>
 
         <!-- Set Destination Form -->
-        <div style="background:rgba(255,255,255,0.88);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(226,232,240,0.9);border-radius:24px;padding:32px;box-shadow:0 8px 30px -10px rgba(15,23,42,0.08);">
+        <div class="dest-card" style="background:rgba(255,255,255,0.88);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(226,232,240,0.9);border-radius:24px;padding:32px;box-shadow:0 8px 30px -10px rgba(15,23,42,0.08);">
           <div style="font-size:18px;font-weight:800;color:#1e293b;letter-spacing:-0.3px;margin-bottom:6px;"><i class="fas fa-map-marker-alt" style="color:#4f46e5;margin-right:8px;"></i>Set New Destination</div>
-          <div style="font-size:14px;color:#64748b;font-weight:500;margin-bottom:28px;">Students will automatically use this destination for road-based ETA calculations. Only you (admin) can change this.</div>
+          <div style="font-size:14px;color:#64748b;font-weight:500;margin-bottom:24px;">Students will automatically use this destination for road-based ETA calculations. Only you (admin) can change this.</div>
 
           <div style="display:grid;grid-template-columns:1fr;gap:20px;">
             <div>
-              <label style="display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:8px;letter-spacing:.02em;">Destination Name</label>
+              <label
+                style="display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:8px;letter-spacing:.02em;">Destination
+                Name</label>
               <input type="text" id="dest-inp-name" placeholder="e.g. Providence College of Engineering" maxlength="100"
                 style="width:100%;box-sizing:border-box;padding:14px 18px;border:1.5px solid rgba(226,232,240,0.9);border-radius:14px;font-size:15px;font-family:inherit;font-weight:500;color:#0f172a;background:#fff;transition:border-color .2s,box-shadow .2s;outline:none;"
                 onfocus="this.style.borderColor='#4f46e5';this.style.boxShadow='0 0 0 4px rgba(79,70,229,.1)'"
                 onblur="this.style.borderColor='rgba(226,232,240,0.9)';this.style.boxShadow='none'">
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+            <div class="dest-coords-grid">
               <div>
-                <label style="display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:8px;letter-spacing:.02em;">Latitude</label>
+                <label
+                  style="display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:8px;letter-spacing:.02em;">Latitude</label>
                 <input type="number" id="dest-inp-lat" placeholder="e.g. 9.0750" step="0.000001" min="-90" max="90"
                   style="width:100%;box-sizing:border-box;padding:14px 18px;border:1.5px solid rgba(226,232,240,0.9);border-radius:14px;font-size:15px;font-family:inherit;font-weight:500;color:#0f172a;background:#fff;transition:border-color .2s,box-shadow .2s;outline:none;"
                   onfocus="this.style.borderColor='#4f46e5';this.style.boxShadow='0 0 0 4px rgba(79,70,229,.1)'"
                   onblur="this.style.borderColor='rgba(226,232,240,0.9)';this.style.boxShadow='none'">
               </div>
               <div>
-                <label style="display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:8px;letter-spacing:.02em;">Longitude</label>
+                <label
+                  style="display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:8px;letter-spacing:.02em;">Longitude</label>
                 <input type="number" id="dest-inp-lon" placeholder="e.g. 76.5710" step="0.000001" min="-180" max="180"
                   style="width:100%;box-sizing:border-box;padding:14px 18px;border:1.5px solid rgba(226,232,240,0.9);border-radius:14px;font-size:15px;font-family:inherit;font-weight:500;color:#0f172a;background:#fff;transition:border-color .2s,box-shadow .2s;outline:none;"
                   onfocus="this.style.borderColor='#4f46e5';this.style.boxShadow='0 0 0 4px rgba(79,70,229,.1)'"
@@ -1411,12 +2079,14 @@
               </div>
             </div>
 
-            <div style="background:rgba(79,70,229,0.06);border:1px solid rgba(79,70,229,0.15);border-radius:14px;padding:14px 18px;font-size:13px;color:#4f46e5;font-weight:600;line-height:1.5;">
+            <div
+              style="background:rgba(79,70,229,0.06);border:1px solid rgba(79,70,229,0.15);border-radius:14px;padding:14px 18px;font-size:13px;color:#4f46e5;font-weight:600;line-height:1.5;">
               <i class="fas fa-circle-info" style="margin-right:6px;"></i>
-              To get coordinates: Open <strong>Google Maps</strong>, right-click on the destination location, and copy the coordinates shown.
+              To get coordinates: Open <strong>Google Maps</strong>, right-click on the destination location, and copy
+              the coordinates shown.
             </div>
 
-            <div style="display:flex;gap:12px;align-items:center;">
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
               <button onclick="saveDestination()" id="btn-save-dest"
                 style="padding:14px 32px;background:#0f172a;color:white;border:none;border-radius:14px;font-size:15px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:10px;transition:all .25s;box-shadow:0 4px 14px rgba(15,23,42,.2);">
                 <i class="fas fa-save"></i> Save Destination
@@ -1431,110 +2101,178 @@
     <!-- END TAB: DESTINATION MANAGEMENT -->
 
     <!-- TAB: INSTITUTION MANAGEMENT -->
-    <div id="tab-institution" class="tab-content" style="display:none;">
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 24px; width: 100%;">
-        <!-- Institution Information Card -->
-        <div class="glass" style="border-radius: var(--card-radius); padding: 30px; background: rgba(255,255,255,0.7);">
-          <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 24px;">
-            <div style="width: 48px; height: 48px; border-radius: 14px; background: #e0e7ff; color: #4338ca; display: flex; align-items: center; justify-content: center; font-size: 20px;">
-              <i class="fas fa-building-columns"></i>
+    <div id="tab-institution" class="tab-content">
+      <div id="inst-feedback-banner" style="display: none; margin-bottom: 18px; padding: 14px 18px; border-radius: 14px; border: 1px solid #bbf7d0; font-size: 13px; font-weight: 700;"></div>
+
+      <div class="institution-grid">
+        <!-- Institution Information Card (displays & edits collected campus/PRC contact info) -->
+        <div class="inst-card">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 14px;">
+              <div style="width: 46px; height: 46px; border-radius: 14px; background: #e0e7ff; color: #4338ca; display: flex; align-items: center; justify-content: center; font-size: 19px; flex-shrink: 0;">
+                <i class="fas fa-building-columns"></i>
+              </div>
+              <div>
+                <h3 style="margin: 0; font-size: 19px; font-weight: 800; color: var(--text);">Institution Profile</h3>
+                <p style="margin: 2px 0 0; font-size: 13px; color: var(--text-muted);">Registered organization &amp; transport contact details</p>
+              </div>
             </div>
-            <div>
-              <h3 style="margin: 0; font-size: 20px; font-weight: 800; color: var(--text);">Institution Profile</h3>
-              <p style="margin: 0; font-size: 13px; color: var(--text-muted);">Registered Educational Organization</p>
+            <button type="button" onclick="toggleInstProfileEdit()" style="padding: 8px 14px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; font-size: 12px; font-weight: 700; cursor: pointer; color: #0f172a; font-family: inherit;">
+              <i class="fas fa-pen" style="margin-right: 6px;"></i>Edit Contact Info
+            </button>
+          </div>
+
+          <div class="inst-kv-list">
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Institution Name</span>
+              <span class="inst-kv-val" id="inst-info-name">-</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Institution Identifier</span>
+              <span class="inst-kv-val" id="inst-info-code" style="font-family: monospace; background: #f1f5f9; padding: 3px 8px; border-radius: 6px;">-</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Type</span>
+              <span class="inst-kv-val" id="inst-info-type" style="text-transform: capitalize;">-</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Status</span>
+              <span id="inst-info-status"
+                style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #dcfce7; color: #15803d;"><i
+                  class="fas fa-circle-check"></i> Active</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Contact Person</span>
+              <span class="inst-kv-val" id="inst-info-contact-person">Not set</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Transport / PRC Phone</span>
+              <span class="inst-kv-val" id="inst-info-phone">Not set</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Contact Email</span>
+              <span class="inst-kv-val" id="inst-info-email">Not set</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Campus Address</span>
+              <span class="inst-kv-val" id="inst-info-location">Not set</span>
+            </div>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Registered Date</span>
+              <span class="inst-kv-val" id="inst-info-date">-</span>
             </div>
           </div>
 
-          <div style="display: flex; flex-direction: column; gap: 16px;">
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Institution Name</span>
-              <span id="inst-info-name" style="font-weight: 700; color: var(--text);">Providence College of Engineering</span>
+          <div id="inst-profile-edit-form" style="display: none; margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--border);">
+            <div class="inst-edit-grid">
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;color:var(--text-muted);">Contact Person</label>
+                <input type="text" id="inp-inst-contact-person" class="inst-input" placeholder="e.g. Transport Coordinator">
+              </div>
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;color:var(--text-muted);">Transport / PRC Phone</label>
+                <input type="text" id="inp-inst-contact-phone" class="inst-input" placeholder="e.g. +91 98XXXXXXXX">
+              </div>
+              <div class="full">
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;color:var(--text-muted);">Contact Email</label>
+                <input type="email" id="inp-inst-contact-email" class="inst-input" placeholder="transport@institution.edu">
+              </div>
+              <div class="full">
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;color:var(--text-muted);">Address</label>
+                <input type="text" id="inp-inst-address" class="inst-input" placeholder="Campus street / locality">
+              </div>
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;color:var(--text-muted);">District</label>
+                <input type="text" id="inp-inst-district" class="inst-input" placeholder="District">
+              </div>
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;color:var(--text-muted);">State</label>
+                <input type="text" id="inp-inst-state" class="inst-input" placeholder="State">
+              </div>
             </div>
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Institution Identifier</span>
-              <span id="inst-info-code" style="font-family: monospace; font-weight: 700; background: #f1f5f9; padding: 2px 8px; border-radius: 6px;">PCE-001</span>
-            </div>
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Type</span>
-              <span id="inst-info-type" style="text-transform: capitalize; font-weight: 600; color: var(--text);">College</span>
-            </div>
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Status</span>
-              <span id="inst-info-status" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #dcfce7; color: #15803d;"><i class="fas fa-circle-check"></i> Active</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Registered Date</span>
-              <span id="inst-info-date" style="font-size: 13px; color: var(--text);">-</span>
+            <div style="display: flex; gap: 10px; margin-top: 14px;">
+              <button type="button" class="btn-primary" onclick="adminSaveInstitutionProfile()" style="flex: 1; justify-content: center;">
+                <i class="fas fa-save"></i> Save Details
+              </button>
+              <button type="button" onclick="toggleInstProfileEdit()" style="padding: 10px 16px; border-radius: 12px; border: 1px solid #cbd5e1; background: #ffffff; font-weight: 600; font-size: 13px; cursor: pointer; font-family: inherit;">
+                Cancel
+              </button>
             </div>
           </div>
         </div>
 
         <!-- Access Code Management Card -->
-        <div class="glass" style="border-radius: var(--card-radius); padding: 30px; background: rgba(255,255,255,0.7);">
-          <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 24px;">
-            <div style="width: 48px; height: 48px; border-radius: 14px; background: #fef3c7; color: #b45309; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+        <div class="inst-card">
+          <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 20px;">
+            <div style="width: 46px; height: 46px; border-radius: 14px; background: #fef3c7; color: #b45309; display: flex; align-items: center; justify-content: center; font-size: 19px; flex-shrink: 0;">
               <i class="fas fa-key"></i>
             </div>
             <div>
-              <h3 style="margin: 0; font-size: 20px; font-weight: 800; color: var(--text);">Access Code Security</h3>
-              <p style="margin: 0; font-size: 13px; color: var(--text-muted);">Institution Access Code Status</p>
+              <h3 style="margin: 0; font-size: 19px; font-weight: 800; color: var(--text);">Access Code Security</h3>
+              <p style="margin: 2px 0 0; font-size: 13px; color: var(--text-muted);">Student / Campus Access Code Status</p>
             </div>
           </div>
 
-          <div style="display: flex; flex-direction: column; gap: 16px;">
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Code Status</span>
-              <span id="inst-code-status" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #dcfce7; color: #15803d;"><i class="fas fa-shield-halved"></i> Active</span>
+          <div class="inst-kv-list">
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Code Status</span>
+              <span id="inst-code-status"
+                style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #dcfce7; color: #15803d;"><i
+                  class="fas fa-shield-halved"></i> Active</span>
             </div>
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Last Rotation</span>
-              <span id="inst-code-rotated" style="font-size: 13px; color: var(--text);">-</span>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Last Rotation</span>
+              <span class="inst-kv-val" id="inst-code-rotated">-</span>
             </div>
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Administrator Rotation</span>
-              <span id="inst-code-permission" style="font-size: 13px; font-weight: 700; color: #15803d;">Allowed</span>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Administrator Rotation</span>
+              <span class="inst-kv-val" id="inst-code-permission" style="color: #15803d;">Allowed</span>
             </div>
-            <div style="margin-top: 10px;">
-              <p style="font-size: 13px; color: var(--text-muted); line-height: 1.5; margin-bottom: 16px;">
-                When you rotate the access code, the previous code stops working immediately. A new 128-bit cryptographically secure code will be generated and shown once.
-              </p>
-              <button id="btn-admin-rotate-code" type="button" class="btn-primary" onclick="adminRotateAccessCode()" style="width: 100%; height: 46px; justify-content: center; gap: 8px;">
-                <i class="fas fa-arrows-rotate"></i> Rotate Access Code
-              </button>
-            </div>
+          </div>
+          <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border);">
+            <p style="font-size: 13px; color: var(--text-muted); line-height: 1.5; margin: 0 0 14px;">
+              Rotating the access code immediately invalidates the old code and generates a new cryptographically secure WIMB code shown once.
+            </p>
+            <button id="btn-admin-rotate-code" type="button" class="btn-primary" onclick="adminRotateAccessCode()" style="width: 100%; height: 44px; justify-content: center; gap: 8px;">
+              <i class="fas fa-arrows-rotate"></i> Rotate Access Code
+            </button>
           </div>
         </div>
 
-        <!-- Institutional PIN Management Card (8-10 digits, separate from access code & account PINs) -->
-        <div class="glass" style="border-radius: var(--card-radius); padding: 30px; background: rgba(255,255,255,0.7);">
-          <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 24px;">
-            <div style="width: 48px; height: 48px; border-radius: 14px; background: #dcfce7; color: #15803d; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+        <!-- Institutional PIN Management Card -->
+        <div class="inst-card">
+          <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 20px;">
+            <div style="width: 46px; height: 46px; border-radius: 14px; background: #dcfce7; color: #15803d; display: flex; align-items: center; justify-content: center; font-size: 19px; flex-shrink: 0;">
               <i class="fas fa-shield-halved"></i>
             </div>
             <div>
-              <h3 style="margin: 0; font-size: 20px; font-weight: 800; color: var(--text);">Institutional PIN</h3>
-              <p style="margin: 0; font-size: 13px; color: var(--text-muted);">8–10 Digit Institution Login Gate PIN</p>
+              <h3 style="margin: 0; font-size: 19px; font-weight: 800; color: var(--text);">Institutional PIN</h3>
+              <p style="margin: 2px 0 0; font-size: 13px; color: var(--text-muted);">8–10 Digit Institution Login Gate PIN</p>
             </div>
           </div>
 
-          <div style="display: flex; flex-direction: column; gap: 14px;">
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">PIN Status</span>
-              <span id="inst-pin-status" style="font-size: 13px; font-weight: 700; color: #15803d;">Checking...</span>
+          <div class="inst-kv-list" style="margin-bottom: 16px;">
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">PIN Status</span>
+              <span class="inst-kv-val" id="inst-pin-status" style="color: #15803d;">Checking...</span>
             </div>
-            <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-              <span style="color: var(--text-muted); font-size: 14px; font-weight: 600;">Last Updated</span>
-              <span id="inst-pin-updated" style="font-size: 13px; color: var(--text);">-</span>
+            <div class="inst-kv-row">
+              <span class="inst-kv-label">Last Updated</span>
+              <span class="inst-kv-val" id="inst-pin-updated">-</span>
             </div>
-            <div>
-              <label for="inp-inst-new-pin" style="display:block; font-size: 13px; font-weight: 700; margin-bottom: 6px;">Set / Change Institutional PIN (8–10 digits)</label>
-              <input type="password" id="inp-inst-new-pin" inputmode="numeric" pattern="\d{8,10}" maxlength="10" placeholder="Enter 8 to 10 digits" style="width: 100%; box-sizing: border-box; padding: 12px 14px; border: 1.5px solid var(--border); border-radius: 12px; font-size: 14px;">
+          </div>
+
+          <div>
+            <label for="inp-inst-new-pin" style="display:block; font-size: 13px; font-weight: 700; margin-bottom: 6px;">Set / Change Institutional PIN (8–10 digits)</label>
+            <div class="pin-input-wrap" style="margin-bottom: 12px;">
+              <input type="password" id="inp-inst-new-pin" class="inst-input" inputmode="numeric" pattern="\d{8,10}" maxlength="10" placeholder="Enter 8 to 10 digits" style="padding: 11px 40px 11px 14px; font-size: 14px;">
+              <button type="button" class="pin-toggle-btn" onclick="toggleSecretField('inp-inst-new-pin', this)" title="Show / hide PIN"><i class="fas fa-eye"></i></button>
             </div>
-            <div style="display: flex; gap: 10px;">
-              <button type="button" id="btn-save-inst-pin" class="btn-primary" onclick="adminSaveInstitutionPin()" style="flex: 1; height: 42px; justify-content: center;">
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+              <button type="button" id="btn-save-inst-pin" class="btn-primary" onclick="adminSaveInstitutionPin()" style="flex: 1 1 140px; height: 42px; justify-content: center;">
                 <i class="fas fa-save"></i> Update PIN
               </button>
-              <button type="button" id="btn-reset-inst-pin" onclick="adminResetInstitutionPin()" style="flex: 1; height: 42px; border-radius: 12px; border: 1px solid var(--border); background: white; font-weight: 700; font-size: 13px; cursor: pointer; color: #0f172a;">
+              <button type="button" id="btn-reset-inst-pin" onclick="adminResetInstitutionPin()" style="flex: 1 1 140px; height: 42px; border-radius: 12px; border: 1px solid #cbd5e1; background: white; font-weight: 700; font-size: 13px; cursor: pointer; color: #0f172a; font-family: inherit;">
                 <i class="fas fa-dice"></i> Reset Random PIN
               </button>
             </div>
@@ -1542,150 +2280,182 @@
         </div>
 
         <!-- Separate Admin & Driver Credential / PIN Management Card -->
-        <div class="glass" style="border-radius: var(--card-radius); padding: 30px; background: rgba(255,255,255,0.7);">
-          <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 24px;">
-            <div style="width: 48px; height: 48px; border-radius: 14px; background: #ede9fe; color: #6d28d9; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+        <div class="inst-card">
+          <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 18px;">
+            <div style="width: 46px; height: 46px; border-radius: 14px; background: #ede9fe; color: #6d28d9; display: flex; align-items: center; justify-content: center; font-size: 19px; flex-shrink: 0;">
               <i class="fas fa-users-gear"></i>
             </div>
             <div>
-              <h3 style="margin: 0; font-size: 20px; font-weight: 800; color: var(--text);">Admin &amp; Driver PINs</h3>
-              <p style="margin: 0; font-size: 13px; color: var(--text-muted);">Manage separate Admin &amp; Driver credentials for your institution</p>
+              <h3 style="margin: 0; font-size: 19px; font-weight: 800; color: var(--text);">Staff Credentials</h3>
+              <p style="margin: 2px 0 0; font-size: 13px; color: var(--text-muted);">Manage separate Driver &amp; Institutional Admin accounts</p>
             </div>
           </div>
 
-          <div style="display: flex; flex-direction: column; gap: 16px;">
-            <div style="padding: 14px; border-radius: 12px; background: #f8fafc; border: 1px solid var(--border);">
-              <div style="font-size: 13px; font-weight: 800; color: #312e81; margin-bottom: 8px;"><i class="fas fa-user-shield"></i> Institutional Admin Password / PIN</div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
-                <input type="text" id="inp-staff-admin-user" placeholder="Admin username" style="padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px;">
-                <input type="password" id="inp-staff-admin-pass" placeholder="New password/PIN (min 6)" style="padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px;">
-              </div>
-              <button type="button" onclick="adminSaveAdminCredential()" class="btn-primary" style="width: 100%; height: 38px; justify-content: center; font-size: 13px;">
-                Save Admin Credential
-              </button>
-              <div id="inst-admins-list" style="margin-top: 8px; font-size: 12px; color: var(--text-muted);"></div>
-            </div>
+          <div class="staff-subtabs">
+            <button type="button" class="staff-subtab-btn active" onclick="switchStaffSubtab('drivers', this)"><i class="fas fa-id-badge" style="margin-right: 6px;"></i>Drivers</button>
+            <button type="button" class="staff-subtab-btn" onclick="switchStaffSubtab('admins', this)"><i class="fas fa-user-shield" style="margin-right: 6px;"></i>Admins</button>
+          </div>
 
-            <div style="padding: 14px; border-radius: 12px; background: #f8fafc; border: 1px solid var(--border);">
-              <div style="font-size: 13px; font-weight: 800; color: #0f172a; margin-bottom: 8px;"><i class="fas fa-id-badge"></i> Driver Password / PIN</div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
-                <input type="text" id="inp-staff-driver-user" placeholder="Driver username" style="padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px;">
-                <input type="password" id="inp-staff-driver-pass" placeholder="New password/PIN (min 6)" style="padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px;">
+          <div id="staff-pane-drivers" style="padding: 14px; border-radius: 14px; background: #f8fafc; border: 1px solid var(--border);">
+            <div style="font-size: 13px; font-weight: 800; color: #0f172a; margin-bottom: 10px;">Driver Account &amp; Password / PIN</div>
+            <div class="staff-form-grid">
+              <input type="text" id="inp-staff-driver-user" class="inst-input" placeholder="Driver username">
+              <div class="pin-input-wrap">
+                <input type="password" id="inp-staff-driver-pass" class="inst-input" placeholder="New password/PIN (min 6)">
+                <button type="button" class="pin-toggle-btn" onclick="toggleSecretField('inp-staff-driver-pass', this)" title="Show / hide"><i class="fas fa-eye"></i></button>
               </div>
-              <input type="text" id="inp-staff-driver-bus" placeholder="Assigned Bus ID (optional, e.g. Bus 1)" style="width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; margin-bottom: 8px;">
-              <button type="button" onclick="adminSaveDriverCredential()" class="btn-primary" style="width: 100%; height: 38px; justify-content: center; font-size: 13px;">
-                Save Driver Credential
-              </button>
-              <div id="inst-drivers-list" style="margin-top: 8px; font-size: 12px; color: var(--text-muted);"></div>
             </div>
+            <input type="text" id="inp-staff-driver-bus" class="inst-input" placeholder="Assigned Bus ID (optional, e.g. Bus 1)" style="margin-bottom: 10px;">
+            <button type="button" onclick="adminSaveDriverCredential()" class="btn-primary" style="width: 100%; height: 40px; justify-content: center; font-size: 13px;">
+              Save Driver Credential
+            </button>
+            <div id="inst-drivers-list" style="margin-top: 12px; font-size: 12px; color: var(--text-muted);"></div>
+          </div>
+
+          <div id="staff-pane-admins" style="display: none; padding: 14px; border-radius: 14px; background: #f8fafc; border: 1px solid var(--border);">
+            <div style="font-size: 13px; font-weight: 800; color: #312e81; margin-bottom: 10px;">Institutional Admin Password / PIN</div>
+            <div class="staff-form-grid">
+              <input type="text" id="inp-staff-admin-user" class="inst-input" placeholder="Admin username">
+              <div class="pin-input-wrap">
+                <input type="password" id="inp-staff-admin-pass" class="inst-input" placeholder="New password/PIN (min 6)">
+                <button type="button" class="pin-toggle-btn" onclick="toggleSecretField('inp-staff-admin-pass', this)" title="Show / hide"><i class="fas fa-eye"></i></button>
+              </div>
+            </div>
+            <button type="button" onclick="adminSaveAdminCredential()" class="btn-primary" style="width: 100%; height: 40px; justify-content: center; font-size: 13px;">
+              Save Admin Credential
+            </button>
+            <div id="inst-admins-list" style="margin-top: 12px; font-size: 12px; color: var(--text-muted);"></div>
           </div>
         </div>
       </div>
     </div>
 
-  </div>
+  </main>
 
-  <!-- MASTER EDIT MODAL -->
-  <div id="masterModal" class="modal hidden">
-    <div class="modal-box">
-      <div class="modal-header">
-        <h3 id="modalTitle">Add New Bus</h3>
-        <button class="modal-close" onclick="closeMasterModal()"><i class="fas fa-times"></i></button>
-      </div>
-      <div class="modal-body">
-        <!-- Hidden ID -->
-        <input type="hidden" id="editBusId" value="">
-        <input type="hidden" id="isNewBus" value="true">
+    <!-- MASTER EDIT MODAL -->
+    <div id="masterModal" class="modal hidden">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3 id="modalTitle">Add New Bus</h3>
+          <button class="modal-close" onclick="closeMasterModal()"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body">
+          <!-- Hidden ID -->
+          <input type="hidden" id="editBusId" value="">
+          <input type="hidden" id="isNewBus" value="true">
 
-        <div class="form-section-title"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 462 244" role="img" aria-label="Where Is My Bus" width="36" height="36"><path fill-rule="evenodd" fill="currentColor" d="M406.66 132.0 L428.16 111.0 L445.38 91.0 L453.18 76.0 L455.31 68.0 L456.2 57.0 L455.31 48.0 L451.19 35.0 L441.0 20.37 L433.0 13.89 L425.0 9.72 L415.0 6.68 L405.0 5.83 L396.0 6.7 L386.0 9.66 L377.0 14.62 L369.0 21.38 L363.67 28.0 L358.74 37.0 L355.69 47.0 L354.6 60.0 L357.58 76.0 L365.85 92.0 L396.63 126.0 L404.0 132.24 L406.66 132.0 Z M320.22 238.0 L331.0 236.31 L342.0 232.2 L353.0 225.19 L361.33 217.0 L369.37 205.0 L400.82 145.0 L381.0 127.84 L357.0 171.82 L352.58 175.0 L340.17 199.0 L335.94 204.0 L327.0 209.23 L314.0 211.33 L303.0 209.34 L292.31 203.0 L284.6 193.0 L252.69 131.0 L278.0 82.24 L332.0 185.4 L347.66 160.0 L289.3 45.0 L281.21 34.0 L272.0 25.69 L257.0 17.88 L239.0 14.76 L223.0 16.62 L208.0 22.76 L197.33 31.0 L188.89 41.0 L159.0 97.67 L155.62 93.0 L129.37 41.0 L120.0 29.62 L109.0 21.59 L98.0 16.84 L86.0 14.65 L5.43 15.0 L103.76 206.0 L112.0 217.56 L123.0 227.27 L139.0 235.2 L158.0 238.15 L175.0 236.27 L191.0 229.34 L202.0 220.51 L210.27 210.0 L237.0 159.79 L260.65 205.0 L267.8 216.0 L273.38 222.0 L283.0 229.37 L296.0 235.36 L304.0 237.35 L320.22 238.0 Z M409.0 77.03 L403.0 77.3 L395.0 74.38 L388.82 68.0 L386.55 63.0 L385.72 55.0 L387.79 48.0 L394.0 40.71 L400.0 37.67 L407.0 36.95 L414.0 38.78 L421.35 45.0 L424.41 51.0 L425.21 59.0 L422.29 68.0 L416.0 74.38 L409.0 77.03 Z M118.0 175.46 L49.0 41.52 L83.0 41.34 L91.0 42.69 L100.53 48.0 L107.45 57.0 L142.95 127.0 L118.0 175.46 Z M163.0 211.01 L156.0 211.11 L147.0 209.17 L139.0 205.13 L135.46 201.0 L208.8 60.0 L217.32 49.0 L230.0 42.65 L241.0 41.89 L249.0 43.71 L255.0 46.67 L262.34 54.0 L188.33 195.0 L183.29 202.0 L178.0 206.28 L171.0 209.45 L163.0 211.01 Z"/></svg> Vehicle Details</div>
-        <div class="form-grid">
-          <div class="form-group">
-            <label>Bus Name / ID</label>
-            <input type="text" id="inpBusName" placeholder="e.g. Bus 7">
-          </div>
-          <div class="form-group">
-            <label>Number Plate</label>
-            <input type="text" id="inpPlate" placeholder="e.g. KL-01-AB-1234">
-          </div>
-          <div class="form-group full-width">
-            <label>Route Name</label>
-            <input type="text" id="inpRoute" placeholder="e.g. Kottarakkara → Providence">
-          </div>
-          <div class="form-group full-width">
-            <label>Bus Photo</label>
-            <div class="file-input-wrapper">
-              <input type="file" id="inpBusPhoto" accept="image/*">
-              <button class="btn-remove-photo" id="btnRemoveBusPhoto" onclick="removePhoto('bus')" style="display:none;" type="button" title="Delete Photo"><i class="fas fa-trash"></i></button>
+          <div class="form-section-title"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 462 244" role="img"
+              aria-label="Where Is My Bus" width="36" height="36">
+              <path fill-rule="evenodd" fill="currentColor"
+                d="M406.66 132.0 L428.16 111.0 L445.38 91.0 L453.18 76.0 L455.31 68.0 L456.2 57.0 L455.31 48.0 L451.19 35.0 L441.0 20.37 L433.0 13.89 L425.0 9.72 L415.0 6.68 L405.0 5.83 L396.0 6.7 L386.0 9.66 L377.0 14.62 L369.0 21.38 L363.67 28.0 L358.74 37.0 L355.69 47.0 L354.6 60.0 L357.58 76.0 L365.85 92.0 L396.63 126.0 L404.0 132.24 L406.66 132.0 Z M320.22 238.0 L331.0 236.31 L342.0 232.2 L353.0 225.19 L361.33 217.0 L369.37 205.0 L400.82 145.0 L381.0 127.84 L357.0 171.82 L352.58 175.0 L340.17 199.0 L335.94 204.0 L327.0 209.23 L314.0 211.33 L303.0 209.34 L292.31 203.0 L284.6 193.0 L252.69 131.0 L278.0 82.24 L332.0 185.4 L347.66 160.0 L289.3 45.0 L281.21 34.0 L272.0 25.69 L257.0 17.88 L239.0 14.76 L223.0 16.62 L208.0 22.76 L197.33 31.0 L188.89 41.0 L159.0 97.67 L155.62 93.0 L129.37 41.0 L120.0 29.62 L109.0 21.59 L98.0 16.84 L86.0 14.65 L5.43 15.0 L103.76 206.0 L112.0 217.56 L123.0 227.27 L139.0 235.2 L158.0 238.15 L175.0 236.27 L191.0 229.34 L202.0 220.51 L210.27 210.0 L237.0 159.79 L260.65 205.0 L267.8 216.0 L273.38 222.0 L283.0 229.37 L296.0 235.36 L304.0 237.35 L320.22 238.0 Z M409.0 77.03 L403.0 77.3 L395.0 74.38 L388.82 68.0 L386.55 63.0 L385.72 55.0 L387.79 48.0 L394.0 40.71 L400.0 37.67 L407.0 36.95 L414.0 38.78 L421.35 45.0 L424.41 51.0 L425.21 59.0 L422.29 68.0 L416.0 74.38 L409.0 77.03 Z M118.0 175.46 L49.0 41.52 L83.0 41.34 L91.0 42.69 L100.53 48.0 L107.45 57.0 L142.95 127.0 L118.0 175.46 Z M163.0 211.01 L156.0 211.11 L147.0 209.17 L139.0 205.13 L135.46 201.0 L208.8 60.0 L217.32 49.0 L230.0 42.65 L241.0 41.89 L249.0 43.71 L255.0 46.67 L262.34 54.0 L188.33 195.0 L183.29 202.0 L178.0 206.28 L171.0 209.45 L163.0 211.01 Z" />
+            </svg> Vehicle Details</div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Bus Name / ID</label>
+              <input type="text" id="inpBusName" placeholder="e.g. Bus 7">
             </div>
-            <img id="busPhotoPreview" src="" style="display:none; width:80px; height:80px; border-radius:12px; object-fit:cover; margin-top:12px; border: 2px solid var(--border);">
-          </div>
-        </div>
-
-        <div class="form-section-title"><i class="fas fa-id-card"></i> Driver Details</div>
-        <div class="form-grid">
-          <div class="form-group">
-            <label>Driver Name</label>
-            <input type="text" id="inpDriverName" placeholder="Full Name">
-          </div>
-          <div class="form-group">
-            <label>Phone Number</label>
-            <input type="text" id="inpDriverPhone" placeholder="e.g. 91XXXXXXXX">
-          </div>
-          <div class="form-group full-width">
-            <label>Profile Photo</label>
-            <div class="file-input-wrapper">
-              <input type="file" id="inpDriverPhoto" accept="image/*">
-              <button class="btn-remove-photo" id="btnRemoveDriverPhoto" onclick="removePhoto('driver')" style="display:none;" type="button" title="Delete Photo"><i class="fas fa-trash"></i></button>
+            <div class="form-group">
+              <label>Number Plate</label>
+              <input type="text" id="inpPlate" placeholder="e.g. KL-01-AB-1234">
             </div>
-            <img id="driverPhotoPreview" src="" style="display:none; width:80px; height:80px; border-radius:12px; object-fit:cover; margin-top:12px; border: 2px solid var(--border);">
+            <div class="form-group full-width">
+              <label>Route Name</label>
+              <input type="text" id="inpRoute" placeholder="e.g. Kottarakkara → Providence">
+            </div>
+            <div class="form-group full-width">
+              <label>Bus Photo</label>
+              <div class="file-input-wrapper">
+                <input type="file" id="inpBusPhoto" accept="image/*">
+                <button class="btn-remove-photo" id="btnRemoveBusPhoto" onclick="removePhoto('bus')"
+                  style="display:none;" type="button" title="Delete Photo"><i class="fas fa-trash"></i></button>
+              </div>
+              <img id="busPhotoPreview" src=""
+                style="display:none; width:80px; height:80px; border-radius:12px; object-fit:cover; margin-top:12px; border: 2px solid var(--border);">
+            </div>
           </div>
-        </div>
 
-        <div class="form-section-title"><i class="fas fa-lock"></i> Login Credentials</div>
-        <div class="form-grid">
-          <div class="form-group">
-            <label>Username</label>
-            <input type="text" id="inpDriverUser" autocomplete="new-password" placeholder="e.g. driver7">
+          <div class="form-section-title"><i class="fas fa-id-card"></i> Driver Details</div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Driver Name</label>
+              <input type="text" id="inpDriverName" placeholder="Full Name">
+            </div>
+            <div class="form-group">
+              <label>Phone Number</label>
+              <input type="text" id="inpDriverPhone" placeholder="e.g. 91XXXXXXXX">
+            </div>
+            <div class="form-group full-width">
+              <label>Profile Photo</label>
+              <div class="file-input-wrapper">
+                <input type="file" id="inpDriverPhoto" accept="image/*">
+                <button class="btn-remove-photo" id="btnRemoveDriverPhoto" onclick="removePhoto('driver')"
+                  style="display:none;" type="button" title="Delete Photo"><i class="fas fa-trash"></i></button>
+              </div>
+              <img id="driverPhotoPreview" src=""
+                style="display:none; width:80px; height:80px; border-radius:12px; object-fit:cover; margin-top:12px; border: 2px solid var(--border);">
+            </div>
           </div>
-          <div class="form-group">
-            <label>Password</label>
-            <input type="password" id="inpDriverPass" autocomplete="new-password" placeholder="Leave blank to keep existing">
+
+          <div class="form-section-title"><i class="fas fa-lock"></i> Login Credentials</div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Username</label>
+              <input type="text" id="inpDriverUser" autocomplete="new-password" placeholder="e.g. driver7">
+            </div>
+            <div class="form-group">
+              <label>Password</label>
+              <input type="password" id="inpDriverPass" autocomplete="new-password"
+                placeholder="Leave blank to keep existing">
+            </div>
           </div>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn-cancel" onclick="closeMasterModal()">Cancel</button>
-        <button class="btn-save" id="btnSaveBus" onclick="saveMasterBus()">Save Fleet Data</button>
+        <div class="modal-footer">
+          <button class="btn-cancel" onclick="closeMasterModal()">Cancel</button>
+          <button class="btn-save" id="btnSaveBus" onclick="saveMasterBus()">Save Fleet Data</button>
+        </div>
       </div>
     </div>
-  </div>
 
   <script src="js/supabase.min.js"></script>
   <script src="js/supabase-client.js?v=12"></script>
   <script src="js/session-protection.js?v=12"></script>
   <script src="js/auth.js?v=13"></script>
   <script src="js/chat.js?v=12"></script>
-  <script src="js/admin-dashboard.js?v=12"></script>
+  <script src="js/admin-dashboard.js?v=16"></script>
 
   <script>
     protectRoute('admin');
     const session = JSON.parse(sessionStorage.getItem('adminSession'));
     if (session) {
-      document.getElementById('admin-name-display').textContent = session.username;
-      document.getElementById('admin-avatar').textContent = session.username.charAt(0).toUpperCase();
+      const nameEl = document.getElementById('admin-name-display');
+      const avatarEl = document.getElementById('admin-avatar');
+      if (nameEl) nameEl.textContent = session.username;
+      if (avatarEl) avatarEl.textContent = session.username.charAt(0).toUpperCase();
     }
 
-    function logoutAdmin() {
-      sessionStorage.removeItem('adminSession');
-      localStorage.removeItem('wimb_admin_session');
-      localStorage.removeItem('userSession');
-      sessionStorage.clear();
-      window.location.replace('admin-login.html');
+    function toggleSecretField(inputId, btn) {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      const isHidden = inp.type === 'password';
+      inp.type = isHidden ? 'text' : 'password';
+      const icon = btn && btn.querySelector('i');
+      if (icon) {
+        icon.className = isHidden ? 'fas fa-eye-slash' : 'fas fa-eye';
+      }
     }
 
-    // A small snippet to update the stats manually if needed, 
-    // ideally should be hooked into admin-dashboard.js loadFleet()
-    // For now, we will add an observer or just leave it static until logic handles it.
-  </script>
+      function logoutAdmin() {
+        sessionStorage.removeItem('adminSession');
+        localStorage.removeItem('wimb_admin_session');
+        localStorage.removeItem('userSession');
+        sessionStorage.clear();
+        window.location.replace('admin-login.html');
+      }
+
+      // A small snippet to update the stats manually if needed, 
+      // ideally should be hooked into admin-dashboard.js loadFleet()
+      // For now, we will add an observer or just leave it static until logic handles it.
+    </script>
 </body>
+
 </html>
