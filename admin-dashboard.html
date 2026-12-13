@@ -264,11 +264,8 @@
       margin-bottom: 10px;
     }
 
-    .institution-badge::before {
-      content: '\f19c';
-      font-family: 'Font Awesome 6 Free';
-      font-weight: 900;
-      font-size: 11px;
+    .institution-badge svg {
+      flex-shrink: 0;
     }
 
     .btn-primary {
@@ -1934,7 +1931,10 @@
   <main class="main-container">
     <div class="admin-header">
       <div class="header-title">
-        <div class="institution-badge" id="header-institution-name" style="display: none;"></div>
+        <div class="institution-badge" id="header-institution-name" style="display: none;">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></svg>
+          <span id="header-institution-name-text"></span>
+        </div>
         <h1>Dashboard Overview</h1>
         <p>Manage fleet operations, drivers, and system access.</p>
       </div>
@@ -2105,7 +2105,7 @@
               <label
                 style="display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:8px;letter-spacing:.02em;">Destination
                 Name</label>
-              <input type="text" id="dest-inp-name" placeholder="e.g. Providence College of Engineering" maxlength="100"
+              <input type="text" id="dest-inp-name" placeholder="e.g. Campus Main Gate" maxlength="100"
                 style="width:100%;box-sizing:border-box;padding:14px 18px;border:1.5px solid rgba(226,232,240,0.9);border-radius:14px;font-size:15px;font-family:inherit;font-weight:500;color:#0f172a;background:#fff;transition:border-color .2s,box-shadow .2s;outline:none;"
                 onfocus="this.style.borderColor='#4f46e5';this.style.boxShadow='0 0 0 4px rgba(79,70,229,.1)'"
                 onblur="this.style.borderColor='rgba(226,232,240,0.9)';this.style.boxShadow='none'">
@@ -2459,7 +2459,7 @@
           </div>
           <div class="form-group full-width">
             <label>Route Name</label>
-            <input type="text" id="inpRoute" placeholder="e.g. Kottarakkara → Providence">
+            <input type="text" id="inpRoute" placeholder="e.g. North Route → Main Campus">
           </div>
           <div class="form-group full-width">
             <label>Bus Photo</label>
@@ -2520,7 +2520,7 @@
   <script src="js/session-protection.js?v=12"></script>
   <script src="js/auth.js?v=13"></script>
   <script src="js/chat.js?v=12"></script>
-  <script src="js/admin-dashboard.js?v=16"></script>
+  <script src="js/admin-dashboard.js?v=17"></script>
 
   <script>
     protectRoute('admin');

@@ -171,20 +171,27 @@
 
     function getVerifiedAdminInstitution() {
       try {
-        const raw = localStorage.getItem('wimb_admin_institution');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && parsed.id && parsed.institutionToken && !isTokenExpired(parsed.institutionToken)) {
-            return parsed;
-          }
-        }
         const sharedRaw = localStorage.getItem('wimb_institution');
-        if (sharedRaw) {
-          const shared = JSON.parse(sharedRaw);
-          if (shared && shared.id && shared.pinVerified && shared.institutionToken && !isTokenExpired(shared.institutionToken)) {
-            localStorage.setItem('wimb_admin_institution', JSON.stringify(shared));
-            return shared;
-          }
+        const shared = sharedRaw ? JSON.parse(sharedRaw) : null;
+        const validShared = (shared && shared.id && shared.pinVerified && shared.institutionToken && !isTokenExpired(shared.institutionToken))
+          ? shared
+          : null;
+
+        const raw = localStorage.getItem('wimb_admin_institution');
+        const parsed = raw ? JSON.parse(raw) : null;
+        const validAdmin = (parsed && parsed.id && parsed.institutionToken && !isTokenExpired(parsed.institutionToken))
+          ? parsed
+          : null;
+
+        // If user switched institutions via main entry (wimb_institution), keep admin flow aligned
+        if (validShared && (!validAdmin || validShared.id !== validAdmin.id)) {
+          localStorage.setItem('wimb_admin_institution', JSON.stringify(validShared));
+          return validShared;
+        }
+        if (validAdmin) return validAdmin;
+        if (validShared) {
+          localStorage.setItem('wimb_admin_institution', JSON.stringify(validShared));
+          return validShared;
         }
       } catch (e) {}
       return null;
@@ -221,12 +228,15 @@
     function switchAdminInstitution() {
       localStorage.removeItem('wimb_admin_institution');
       localStorage.removeItem('wimb_institution');
+      localStorage.removeItem('wimb_admin_session');
+      sessionStorage.removeItem('adminSession');
       sessionStorage.removeItem('current_institution');
       renderAdminLoginStep();
     }
 
     window.addEventListener('DOMContentLoaded', () => {
-      // Restore valid admin session across browser reopen without requesting PIN again
+      // Check active verified institution context first; do not auto-login into a different college's stale session
+      const activeInstCtx = getVerifiedAdminInstitution();
       let adminSession = (() => {
         try { return JSON.parse(sessionStorage.getItem('adminSession')); } catch(e) { return null; }
       })();
@@ -238,6 +248,11 @@
           adminSession = persisted;
           sessionStorage.setItem('adminSession', JSON.stringify(persisted));
         }
+      }
+      if (adminSession && activeInstCtx && adminSession.institution_id && adminSession.institution_id !== activeInstCtx.id) {
+        sessionStorage.removeItem('adminSession');
+        localStorage.removeItem('wimb_admin_session');
+        adminSession = null;
       }
       if (adminSession && adminSession.token && adminSession.role === 'admin' && !isTokenExpired(adminSession.token)) {
         window.location.href = 'admin-dashboard.html';
@@ -330,12 +345,16 @@
           throw new Error(data.error || 'Invalid admin credentials');
         }
 
+        const instDisplayName = data.institution_name || verifiedAdminInst.name;
+        const instDisplayCode = data.institution_code || verifiedAdminInst.code;
         const session = {
           role: 'admin',
           username: data.username || username,
           institution_id: data.institution_id || verifiedAdminInst.id,
-          institutionName: data.institution_name || verifiedAdminInst.name,
-          institutionCode: data.institution_code || verifiedAdminInst.code,
+          institution_name: instDisplayName,
+          institutionName: instDisplayName,
+          institution_code: instDisplayCode,
+          institutionCode: instDisplayCode,
           token: data.token
         };
         const serialized = JSON.stringify(session);

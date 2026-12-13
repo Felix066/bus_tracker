@@ -791,9 +791,13 @@
 
     function switchInstitution() {
       sessionStorage.removeItem('current_institution');
+      sessionStorage.removeItem('adminSession');
       localStorage.removeItem('wimb_institution');
       localStorage.removeItem('wimb_driver_institution');
       localStorage.removeItem('wimb_admin_institution');
+      localStorage.removeItem('wimb_admin_session');
+      localStorage.removeItem('driverSession');
+      localStorage.removeItem('userSession');
       setEntryMode('code');
       renderView();
     }

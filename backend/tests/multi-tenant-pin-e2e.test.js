@@ -573,6 +573,40 @@ function requestJson(serverUrl, method, urlPath, body = null, headers = {}) {
       assert.notStrictEqual(rStatusB.json.institution.contact_phone, '+91 479 245 1084');
     });
 
+    await runTest('DEST.1: Destinations are strictly isolated per institution and never fall back to College A (id=1)', async () => {
+      const adminAuthA = { Authorization: `Bearer ${adminAToken}` };
+      const adminAuthB = { Authorization: `Bearer ${adminBToken}` };
+
+      // Seed Institution A (Providence) default destination row id=1
+      db.destinations.push({
+        id: 1,
+        institution_id: INST_A_ID,
+        name: 'Providence College Campus',
+        latitude: 9.297,
+        longitude: 76.612,
+        updated_at: new Date().toISOString(),
+        updated_by: 'admin01'
+      });
+
+      // Institution B must NOT receive Institution A's destination
+      const rDestB0 = await requestJson(serverUrl, 'GET', '/api/admin/destination', null, adminAuthB);
+      assert.strictEqual(rDestB0.status, 200);
+      assert.strictEqual(rDestB0.json.destination, null, 'New institution B must not inherit Institution A destination');
+
+      // Save Institution B's own destination and confirm A remains untouched
+      const rSaveB = await requestJson(serverUrl, 'POST', '/api/admin/destination', {
+        name: 'Model Institute Gate',
+        latitude: 10.123,
+        longitude: 76.456
+      }, adminAuthB);
+      assert.strictEqual(rSaveB.status, 200);
+      assert.strictEqual(rSaveB.json.destination.name, 'Model Institute Gate');
+
+      const rDestA = await requestJson(serverUrl, 'GET', '/api/admin/destination', null, adminAuthA);
+      assert.strictEqual(rDestA.status, 200);
+      assert.strictEqual(rDestA.json.destination.name, 'Providence College Campus');
+    });
+
     console.log('\n--- WORKFLOW C: DRIVER TRIP, ACTIVE RECOVERY & SESSION INVALIDATION ---');
     await runTest('C.1: Driver A starts trip on Bus-A1, recovers active trip, blocked from Inst B Bus-B1', async () => {
       const driverAuthA = { Authorization: `Bearer ${driverAToken}` };

@@ -22,19 +22,48 @@ let editingDriverForBusId = null; // Tracks which bus row is currently in inline
 let fleetStatusFilter = 'all';
 let serverClockOffsetMs = 0;
 
+function getCurrentInstitutionId() {
+  try {
+    return JSON.parse(sessionStorage.getItem('adminSession') || 'null')?.institution_id || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function getPhotoCacheKey(type, busId) {
+  const instId = getCurrentInstitutionId();
+  return instId ? `${type}_photo_${instId}_${busId}` : `${type}_photo_${busId}`;
+}
+
+function setHeaderInstitutionName(name) {
+  const instBanner = document.getElementById('header-institution-name');
+  if (!instBanner) return;
+  if (!name) {
+    instBanner.style.display = 'none';
+    return;
+  }
+  const textEl = document.getElementById('header-institution-name-text');
+  if (textEl) {
+    textEl.textContent = name;
+  } else {
+    instBanner.textContent = name;
+  }
+  instBanner.style.display = 'inline-flex';
+  document.title = `${name} — Admin Dashboard | Where Is My Bus`;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   const session = JSON.parse(sessionStorage.getItem('adminSession') || 'null');
   if (session) {
     adminUsername = session.username;
-    const instBanner = document.getElementById('header-institution-name');
     const savedInst = (() => {
       try { return JSON.parse(localStorage.getItem('wimb_admin_institution') || 'null'); } catch (e) { return null; }
     })();
-    const instLabel = session.institution_name || (savedInst && savedInst.name) || '';
-    if (instBanner && instLabel) {
-      instBanner.textContent = instLabel;
-      instBanner.style.display = 'inline-flex';
-    }
+    const matchedSavedName = (savedInst && savedInst.id && session.institution_id && savedInst.id === session.institution_id)
+      ? savedInst.name
+      : '';
+    const instLabel = session.institution_name || session.institutionName || matchedSavedName || '';
+    setHeaderInstitutionName(instLabel);
   }
 
   loadDashboardData();
@@ -476,7 +505,7 @@ function renderBusTable() {
 
     const tr = document.createElement('tr');
     
-    const localBusPhoto = localStorage.getItem(`bus_photo_${bus.id}`) || bus.bus_photo_url;
+    const localBusPhoto = localStorage.getItem(getPhotoCacheKey('bus', bus.id)) || bus.bus_photo_url;
 
     // Cell 1
     const td1 = document.createElement('td');
@@ -550,7 +579,7 @@ function renderBusTable() {
       div2.className = 'driver-name-display';
       div2.onclick = () => enableInlineEdit(bus.id);
       
-      const localDriverPhoto = localStorage.getItem(`driver_photo_${bus.id}`) || bus.driver_photo_url;
+      const localDriverPhoto = localStorage.getItem(getPhotoCacheKey('driver', bus.id)) || bus.driver_photo_url;
       if (localDriverPhoto) {
         const dImg = document.createElement('img');
         dImg.src = localDriverPhoto;
@@ -768,13 +797,13 @@ function openMasterModal(busId = null) {
       document.getElementById('inpDriverPhone').value = bus.driver_phone || '';
     }
 
-    const busPhotoUrl = localStorage.getItem(`bus_photo_${busId}`) || (bus && bus.bus_photo_url);
+    const busPhotoUrl = localStorage.getItem(getPhotoCacheKey('bus', busId)) || (bus && bus.bus_photo_url);
     if (busPhotoUrl) {
       document.getElementById('busPhotoPreview').src = busPhotoUrl;
       document.getElementById('busPhotoPreview').style.display = 'block';
       document.getElementById('btnRemoveBusPhoto').style.display = 'inline-block';
     }
-    const driverPhotoUrl = localStorage.getItem(`driver_photo_${busId}`) || (bus && bus.driver_photo_url);
+    const driverPhotoUrl = localStorage.getItem(getPhotoCacheKey('driver', busId)) || (bus && bus.driver_photo_url);
     if (driverPhotoUrl) {
       document.getElementById('driverPhotoPreview').src = driverPhotoUrl;
       document.getElementById('driverPhotoPreview').style.display = 'block';
@@ -817,7 +846,7 @@ function removePhoto(type) {
     return;
   }
   
-  const hasLocalPhoto = localStorage.getItem(`${type}_photo_${busId}`);
+  const hasLocalPhoto = localStorage.getItem(getPhotoCacheKey(type, busId));
   const bus = busesData.find(b => b.id === busId);
   const hasDbPhoto = bus && (type === 'bus' ? bus.bus_photo_url : bus.driver_photo_url);
 
@@ -835,7 +864,7 @@ function removePhoto(type) {
   }
 
   if (confirm(`Are you sure you want to delete this ${type} photo permanently?`)) {
-    localStorage.removeItem(`${type}_photo_${busId}`);
+    localStorage.removeItem(getPhotoCacheKey(type, busId));
     const token = JSON.parse(sessionStorage.getItem('adminSession'))?.token;
     if (type === 'bus') {
       fetch(`${BACKEND_URL}/api/admin/buses`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify({ id: busId, isNew: false, busPayload: { bus_photo_url: null } }) });
@@ -875,13 +904,13 @@ async function saveMasterBus() {
       throw new Error("Driver photo is too large. Maximum size is 5MB.");
     }
 
-    let busDataUrl = localStorage.getItem(`bus_photo_${busId}`);
-    let driverDataUrl = localStorage.getItem(`driver_photo_${busId}`);
+    let busDataUrl = localStorage.getItem(getPhotoCacheKey('bus', busId));
+    let driverDataUrl = localStorage.getItem(getPhotoCacheKey('driver', busId));
 
     if (busFile) {
       busDataUrl = await fileToDataUrl(busFile);
       try {
-        localStorage.setItem(`bus_photo_${busId}`, busDataUrl);
+        localStorage.setItem(getPhotoCacheKey('bus', busId), busDataUrl);
       } catch (e) {
         console.warn("Could not save bus photo to localStorage (quota exceeded).");
       }
@@ -889,7 +918,7 @@ async function saveMasterBus() {
     if (driverFile) {
       driverDataUrl = await fileToDataUrl(driverFile);
       try {
-        localStorage.setItem(`driver_photo_${busId}`, driverDataUrl);
+        localStorage.setItem(getPhotoCacheKey('driver', busId), driverDataUrl);
       } catch (e) {
         console.warn("Could not save driver photo to localStorage (quota exceeded).");
       }
@@ -981,8 +1010,8 @@ async function deleteBus(busId) {
     alert("Error deleting bus: " + errData.error);
     return;
   }
-  localStorage.removeItem(`bus_photo_${busId}`);
-  localStorage.removeItem(`driver_photo_${busId}`);
+  localStorage.removeItem(getPhotoCacheKey('bus', busId));
+  localStorage.removeItem(getPhotoCacheKey('driver', busId));
   await logAdminAction(`Removed bus: ${busId}`);
   loadDashboardData();
 }
@@ -1060,23 +1089,29 @@ function checkSOSAlerts() {
 // --- REALTIME ---
 function subscribeToRealtime() {
   if (!window.supabase) return;
+  const currentInstId = getCurrentInstitutionId();
+  const isOwnInstitutionPayload = (payload) => {
+    if (!currentInstId) return true;
+    const rowInst = (payload.new && payload.new.institution_id) || (payload.old && payload.old.institution_id);
+    return !rowInst || rowInst === currentInstId;
+  };
   supabase.channel('admin-master-sync')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'buses' }, () => {
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'buses' }, (payload) => {
       // Don't auto-reload data if currently inline editing, could lose focus
-      if (!editingDriverForBusId) loadDashboardData();
+      if (!editingDriverForBusId && isOwnInstitutionPayload(payload)) loadDashboardData();
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_sessions' }, () => {
-      if (!editingDriverForBusId) loadDashboardData();
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_sessions' }, (payload) => {
+      if (!editingDriverForBusId && isOwnInstitutionPayload(payload)) loadDashboardData();
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => {
-      if (!editingDriverForBusId) loadDashboardData();
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, (payload) => {
+      if (!editingDriverForBusId && isOwnInstitutionPayload(payload)) loadDashboardData();
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'admin_logs' }, () => {
-      if (!editingDriverForBusId) loadDashboardData();
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'admin_logs' }, (payload) => {
+      if (!editingDriverForBusId && isOwnInstitutionPayload(payload)) loadDashboardData();
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'sos_alerts' }, (payload) => {
-      // Immediately push to local array and update badge without requiring a full reload
-      if (payload.new && payload.new.status === 'active') {
+      // Immediately push to local array only if alert belongs to this institution
+      if (payload.new && payload.new.status === 'active' && (!currentInstId || payload.new.institution_id === currentInstId)) {
         sosAlerts.push(payload.new);
         checkSOSAlerts();
         // Flash the SOS banner if it exists
@@ -1087,8 +1122,8 @@ function subscribeToRealtime() {
         }
       }
     })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sos_alerts' }, () => {
-      if (!editingDriverForBusId) loadDashboardData();
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sos_alerts' }, (payload) => {
+      if (!editingDriverForBusId && isOwnInstitutionPayload(payload)) loadDashboardData();
     })
     .subscribe();
 }
@@ -1321,10 +1356,17 @@ async function loadInstitutionData() {
       const rotBtn = document.getElementById('btn-admin-rotate-code');
 
       if (nameEl) nameEl.textContent = inst.institution_name || 'Unknown Institution';
-      const hdrBanner = document.getElementById('header-institution-name');
-      if (hdrBanner && inst.institution_name) {
-        hdrBanner.textContent = inst.institution_name;
-        hdrBanner.style.display = 'inline-flex';
+      if (inst.institution_name) {
+        setHeaderInstitutionName(inst.institution_name);
+        try {
+          const curSes = JSON.parse(sessionStorage.getItem('adminSession') || 'null');
+          if (curSes && curSes.institution_id === inst.id) {
+            curSes.institution_name = inst.institution_name;
+            curSes.institutionName = inst.institution_name;
+            sessionStorage.setItem('adminSession', JSON.stringify(curSes));
+            localStorage.setItem('wimb_admin_session', JSON.stringify(curSes));
+          }
+        } catch (e) {}
       }
       if (codeEl) codeEl.textContent = inst.institution_code || '-';
       if (typeEl) typeEl.textContent = inst.institution_type || 'college';

@@ -2369,14 +2369,20 @@ app.delete('/api/chat/:busId/trip-end', requireRole(['driver']), async (req, res
 // DESTINATION MANAGEMENT (Admin sets it, students read it)
 // ============================================================================
 
-// GET current destination — public, no auth needed
+// GET current destination — public, optional institution_id scoping
 app.get('/api/public/destination', async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from('destinations')
-      .select('*')
-      .eq('id', 1)
-      .single();
+    const instId = typeof req.query.institution_id === 'string' && UUID_REGEX.test(req.query.institution_id)
+      ? req.query.institution_id
+      : null;
+
+    let query = supabase.from('destinations').select('*');
+    if (instId) {
+      query = query.eq('institution_id', instId).order('updated_at', { ascending: false }).limit(1);
+    } else {
+      query = query.eq('id', 1);
+    }
+    const { data, error } = await query.maybeSingle();
     if (error || !data) {
       return res.json({ success: false, destination: null });
     }
@@ -2386,25 +2392,29 @@ app.get('/api/public/destination', async (req, res) => {
   }
 });
 
-// GET current destination — admin view
+// GET current destination — admin view (strictly scoped to caller's institution)
 app.get('/api/admin/destination', requireRole(['admin']), async (req, res) => {
   try {
+    const instId = req.user.institution_id;
     const { data, error } = await supabase
       .from('destinations')
       .select('*')
-      .eq('id', 1)
-      .single();
+      .eq('institution_id', instId)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
     if (error) throw error;
-    res.json({ success: true, destination: data });
+    res.json({ success: true, destination: data || null });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// POST save/update destination — admin only
+// POST save/update destination — admin only (strictly scoped to caller's institution)
 app.post('/api/admin/destination', requireRole(['admin']), async (req, res) => {
   try {
     const { name, latitude, longitude } = req.body;
+    const instId = req.user.institution_id;
 
     if (!name || typeof name !== 'string' || name.trim().length < 2) {
       return res.status(400).json({ error: 'Destination name must be at least 2 characters.' });
@@ -2418,31 +2428,58 @@ app.post('/api/admin/destination', requireRole(['admin']), async (req, res) => {
       return res.status(400).json({ error: 'Invalid longitude. Must be between -180 and 180.' });
     }
 
-    const { data, error } = await supabase
+    const { data: existing } = await supabase
       .from('destinations')
-      .upsert({
-        id: 1,
-        name: name.trim(),
-        latitude: lat,
-        longitude: lon,
-        updated_at: new Date().toISOString(),
-        updated_by: req.user.username
-      }, { onConflict: 'id' })
-      .select()
-      .single();
+      .select('id')
+      .eq('institution_id', instId)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const destFields = {
+      institution_id: instId,
+      name: name.trim(),
+      latitude: lat,
+      longitude: lon,
+      updated_at: new Date().toISOString(),
+      updated_by: req.user.username
+    };
+
+    let data, error;
+    if (existing && existing.id !== undefined && existing.id !== null) {
+      ({ data, error } = await supabase
+        .from('destinations')
+        .update(destFields)
+        .eq('id', existing.id)
+        .eq('institution_id', instId)
+        .select()
+        .single());
+    } else {
+      const { data: maxRow } = await supabase
+        .from('destinations')
+        .select('id')
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const nextId = (Number(maxRow?.id) || 0) + 1;
+      ({ data, error } = await supabase
+        .from('destinations')
+        .insert({ id: nextId, ...destFields })
+        .select()
+        .single());
+    }
 
     if (error) throw error;
 
     // Log the action
     await supabase.from('admin_logs').insert({
       admin_username: req.user.username,
-      institution_id: req.user.institution_id,
+      institution_id: instId,
       action_text: `Set destination to: ${name.trim()} (${lat.toFixed(4)}, ${lon.toFixed(4)})`
     });
 
-    // Invalidate routing cache for all buses when destination changes
+    // Invalidate routing cache when destination changes
     routeCache.clear();
-    // Also invalidate the shared ETA cache and update in-memory destination
     await ETACache.invalidateAll();
     ETAPollerManager.setDestination(data);
 
