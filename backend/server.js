@@ -1403,6 +1403,16 @@ app.post('/api/trip/start', requireRole(['driver']), async (req, res) => {
       .select();
 
     if (error) return res.status(500).json({ error: error.message });
+
+    // Ensure driver_sessions immediately reflects online status when a trip starts
+    await supabase.from('driver_sessions').upsert({
+      bus_id: busData.id || bus_id,
+      driver_name: req.user.username,
+      institution_id: req.user.institution_id,
+      is_online: true,
+      last_seen: new Date().toISOString()
+    }, { onConflict: 'bus_id' });
+
     res.json({ success: true, trip: data[0] });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1667,11 +1677,28 @@ app.get('/api/public/buses', async (req, res) => {
       console.error('[public/buses] DB Error:', busesRes.error);
       return res.status(503).json({ error: 'Database service unavailable' });
     }
+    if (tripsRes.error) {
+      console.warn('[public/buses] Active trips query error:', tripsRes.error.message);
+    }
+    if (sessionsRes.error) {
+      console.warn('[public/buses] Driver sessions query error:', sessionsRes.error.message);
+    }
+
+    const nowMs = Date.now();
+    const normalizedSessions = (sessionsRes.data || []).map((session) => {
+      const lastSeenMs = session.last_seen ? new Date(session.last_seen).getTime() : 0;
+      const isFresh = Boolean(session.is_online && lastSeenMs && (nowMs - lastSeenMs) <= DRIVER_OFFLINE_THRESHOLD_MS);
+      return {
+        ...session,
+        is_online: isFresh
+      };
+    });
 
     res.json({
       success: true,
+      serverTime: new Date(nowMs).toISOString(),
       buses: busesRes.data || [],
-      sessions: sessionsRes.data || [],
+      sessions: normalizedSessions,
       activeTrips: tripsRes.data || []
     });
   } catch (error) {
@@ -1869,12 +1896,14 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
       }
     }
 
-    // 4. Update driver session heartbeat automatically with location ping
-    await supabase.from('driver_sessions').update({
+    // 4. Update or create driver session heartbeat automatically with location ping
+    await supabase.from('driver_sessions').upsert({
+      bus_id,
+      driver_name: req.user.username,
       is_online: true,
       institution_id: req.user.institution_id,
       last_seen: new Date().toISOString()
-    }).eq('bus_id', bus_id);
+    }, { onConflict: 'bus_id' });
 
     // 5. Hot table overwrite
     let data, error;
@@ -2000,6 +2029,8 @@ app.get('/api/admin/dashboard-data', requireRole(['admin']), async (req, res) =>
     ]);
 
     if (busesRes.error) throw busesRes.error;
+    if (tripsRes.error) console.warn('[dashboard-data] Active trips query warning:', tripsRes.error.message);
+    if (sessionsRes.error) console.warn('[dashboard-data] Driver sessions query warning:', sessionsRes.error.message);
 
     const nowMs = Date.now();
     const normalizedSessions = (sessionsRes.data || []).map((session) => {
@@ -2032,16 +2063,23 @@ app.get('/api/admin/dashboard-data', requireRole(['admin']), async (req, res) =>
 app.post('/api/trip/heartbeat', requireRole(['driver']), async (req, res) => {
   try {
     const { bus_id } = req.body;
+    if (!bus_id) return res.status(400).json({ error: 'bus_id is required.' });
 
-    if (req.user.assignedBus && bus_id !== req.user.assignedBus) {
-      return res.status(403).json({ error: 'Forbidden: Bus does not belong to this driver.' });
+    if (req.user.assignedBus) {
+      const normAssigned = String(req.user.assignedBus).replace(/^Bus\s*/i, '').trim().toLowerCase();
+      const normRequested = String(bus_id).replace(/^Bus\s*/i, '').trim().toLowerCase();
+      if (normAssigned !== normRequested) {
+        return res.status(403).json({ error: 'Forbidden: Bus does not belong to this driver.' });
+      }
     }
 
-    const { error } = await supabase.from('driver_sessions').update({
+    const { error } = await supabase.from('driver_sessions').upsert({
+      bus_id,
+      driver_name: req.user.username,
       is_online: true,
       institution_id: req.user.institution_id,
       last_seen: new Date().toISOString()
-    }).eq('bus_id', bus_id).eq('institution_id', req.user.institution_id);
+    }, { onConflict: 'bus_id' });
     if (error) return res.status(500).json({ error: 'Internal server error' });
     res.json({ success: true });
   } catch (err) {

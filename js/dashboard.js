@@ -4,6 +4,7 @@ let busesData = [];
 let driverSessions = [];
 
 let activeTripsData = [];
+let serverClockOffsetMs = 0;
 
 // Normalize bus_id to strip the "Bus " prefix for comparison,
 // so both "1" and "Bus 1" are treated as the same bus.
@@ -37,6 +38,9 @@ async function loadStudentDashboard() {
     if (res.ok) {
       const data = await res.json();
       if (data.success) {
+        if (data.serverTime) {
+          serverClockOffsetMs = Date.now() - new Date(data.serverTime).getTime();
+        }
         busesData = data.buses || [];
         driverSessions = data.sessions || [];
         activeTripsData = data.activeTrips || [];
@@ -72,22 +76,20 @@ function renderBusCards() {
     const session = sessionsForBus.length > 0 ? sessionsForBus[0] : null;
 
     const hasActiveTrip = activeTripsData.some(t => normalizeBusId(t.bus_id) === busNorm);
+    const serverNowMs = Date.now() - serverClockOffsetMs;
+    const lastSeenMs = session && session.last_seen ? new Date(session.last_seen).getTime() : 0;
+    const ageMs = lastSeenMs ? Math.max(0, serverNowMs - lastSeenMs) : Infinity;
+    const isSessionFresh = Boolean(session && session.is_online && lastSeenMs && ageMs <= 150000);
 
-    // Bus is only "Online" to the student if the driver is connected AND has an active trip running
-    let isOnline = session && session.is_online && hasActiveTrip;
+    // Bus is "Online" to the student when there is an active trip and a fresh session (matching 2.5m server threshold)
+    let isOnline = Boolean(hasActiveTrip && isSessionFresh);
     let lastSeenStr = 'Never active';
 
     if (session && session.last_seen) {
-      const timeDiffMs = new Date() - new Date(session.last_seen);
-      const mins = Math.round(timeDiffMs / 60000);
+      const mins = Math.round(ageMs / 60000);
 
-      // Safety check: if heartbeat is older than 90 seconds, force offline in UI
-      if (timeDiffMs > 90000) {
-        isOnline = false;
-      }
-
-      // If they are connected but just don't have an active trip, we can still show their last connection
-      if (session.is_online && timeDiffMs <= 90000 && !hasActiveTrip) {
+      // If they are connected but just don't have an active trip, show standby state
+      if (isSessionFresh && !hasActiveTrip) {
         lastSeenStr = 'Connected - Idle (No active trip)';
       } else {
         let formattedTime = '';
@@ -220,6 +222,7 @@ function subscribeToStudentSync() {
   supabase.channel('student-dashboard-sync')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'buses' }, () => loadStudentDashboard())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_sessions' }, () => loadStudentDashboard())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => loadStudentDashboard())
     .subscribe();
 }
 

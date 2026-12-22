@@ -610,13 +610,28 @@ function requestJson(serverUrl, method, urlPath, body = null, headers = {}) {
     console.log('\n--- WORKFLOW C: DRIVER TRIP, ACTIVE RECOVERY & SESSION INVALIDATION ---');
     await runTest('C.1: Driver A starts trip on Bus-A1, recovers active trip, blocked from Inst B Bus-B1', async () => {
       const driverAuthA = { Authorization: `Bearer ${driverAToken}` };
+      const adminAuthA = { Authorization: `Bearer ${adminAToken}` };
       const rCrossTrip = await requestJson(serverUrl, 'POST', '/api/trip/start', { bus_id: 'Bus-B1', trip_type: 'morning' }, driverAuthA);
       assert.strictEqual(rCrossTrip.status, 403);
+
+      // Simulate missing/expired driver session before starting trip
+      db.driver_sessions = db.driver_sessions.filter(s => s.bus_id !== 'Bus-A1');
 
       const rStart = await requestJson(serverUrl, 'POST', '/api/trip/start', { bus_id: 'Bus-A1', trip_type: 'morning' }, driverAuthA);
       assert.strictEqual(rStart.status, 200);
       assert.ok(rStart.json.trip && rStart.json.trip.id);
       activeTripAId = rStart.json.trip.id;
+
+      // Both Admin dashboard & Student public buses must immediately see Bus-A1 online & active
+      const rDash = await requestJson(serverUrl, 'GET', '/api/admin/dashboard-data', null, adminAuthA);
+      assert.strictEqual(rDash.status, 200);
+      assert.ok(rDash.json.activeTrips.some(t => t.bus_id === 'Bus-A1'), 'Admin must see active trip for Bus-A1');
+      assert.ok(rDash.json.sessions.some(s => s.bus_id === 'Bus-A1' && s.is_online === true), 'Admin must see Bus-A1 online');
+
+      const rPub = await requestJson(serverUrl, 'GET', `/api/public/buses?institution_id=${INST_A_ID}`);
+      assert.strictEqual(rPub.status, 200);
+      assert.ok(rPub.json.activeTrips.some(t => t.bus_id === 'Bus-A1'), 'Student public buses must see active trip for Bus-A1');
+      assert.ok(rPub.json.sessions.some(s => s.bus_id === 'Bus-A1' && s.is_online === true), 'Student public buses must see Bus-A1 online');
 
       const rActive = await requestJson(serverUrl, 'GET', '/api/trip/active/me', null, driverAuthA);
       assert.strictEqual(rActive.status, 200);

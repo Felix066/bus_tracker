@@ -377,10 +377,12 @@ function getBusLiveState(bus) {
   const isDriverOnline = Boolean(session && session.is_online && lastSeenMs && ageMs <= 150000); // <= 2.5m matches server threshold
 
   const activeTrip = activeTripsData.find(t => normalizeBusKey(t.bus_id) === busNorm) || null;
+  const tripStartedMs = activeTrip && activeTrip.started_at ? new Date(activeTrip.started_at).getTime() : 0;
+  const tripJustStarted = Boolean(tripStartedMs && Math.max(0, serverNow - tripStartedMs) <= 150000);
   const mins = lastSeenMs ? Math.round(ageMs / 60000) : null;
   const agoText = mins !== null ? formatTimeAgo(mins) : '';
 
-  if (activeTrip && isDriverOnline) {
+  if (activeTrip && (isDriverOnline || tripJustStarted)) {
     return { code: 'active', statusText: 'On Trip', statusClass: 'status-active', lastSeenStr: '', isDriverOnline: true, hasActiveTrip: true };
   }
   if (activeTrip && !isDriverOnline) {
