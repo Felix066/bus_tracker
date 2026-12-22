@@ -4,6 +4,7 @@ let busesData = [];
 let driverSessions = [];
 
 let activeTripsData = [];
+let busLocationsData = [];
 let serverClockOffsetMs = 0;
 
 // Normalize bus_id to strip the "Bus " prefix for comparison,
@@ -28,6 +29,10 @@ async function loadStudentDashboard() {
         const inst = JSON.parse(stored);
         if (inst && inst.id) institutionId = inst.id;
       }
+      if (!institutionId) {
+        const userSes = JSON.parse(localStorage.getItem('userSession') || 'null');
+        if (userSes && userSes.institution_id) institutionId = userSes.institution_id;
+      }
     } catch (e) { }
 
     const queryUrl = institutionId
@@ -44,6 +49,7 @@ async function loadStudentDashboard() {
         busesData = data.buses || [];
         driverSessions = data.sessions || [];
         activeTripsData = data.activeTrips || [];
+        busLocationsData = data.locations || [];
       }
     } else if (res.status === 400 && !institutionId) {
       window.location.replace('index.html');
@@ -75,21 +81,28 @@ function renderBusCards() {
       .sort((a, b) => new Date(b.last_seen) - new Date(a.last_seen));
     const session = sessionsForBus.length > 0 ? sessionsForBus[0] : null;
 
-    const hasActiveTrip = activeTripsData.some(t => normalizeBusId(t.bus_id) === busNorm);
+    const activeTrip = activeTripsData.find(t => normalizeBusId(t.bus_id) === busNorm) || null;
+    const hasActiveTrip = Boolean(activeTrip);
     const serverNowMs = Date.now() - serverClockOffsetMs;
     const lastSeenMs = session && session.last_seen ? new Date(session.last_seen).getTime() : 0;
     const ageMs = lastSeenMs ? Math.max(0, serverNowMs - lastSeenMs) : Infinity;
     const isSessionFresh = Boolean(session && session.is_online && lastSeenMs && ageMs <= 150000);
 
-    // Bus is "Online" to the student when there is an active trip and a fresh session (matching 2.5m server threshold)
-    let isOnline = Boolean(hasActiveTrip && isSessionFresh);
-    let lastSeenStr = 'Never active';
+    const loc = busLocationsData.find(l => normalizeBusId(l.bus_id) === busNorm) || null;
+    const locMs = loc && loc.updated_at ? new Date(loc.updated_at).getTime() : 0;
+    const hasFreshLocation = Boolean(locMs && Math.max(0, serverNowMs - locMs) <= 150000);
+    const tripStartedMs = activeTrip && activeTrip.started_at ? new Date(activeTrip.started_at).getTime() : 0;
+    const tripStartedFresh = Boolean(tripStartedMs && Math.max(0, serverNowMs - tripStartedMs) <= 150000);
 
-    if (session && session.last_seen) {
+    // An active trip stays ONLINE until the driver explicitly ends it, logs out, or the server closes abandoned trips
+    let isOnline = Boolean(hasActiveTrip);
+    let lastSeenStr = isOnline ? (isSessionFresh || hasFreshLocation || tripStartedFresh ? 'Active Now' : 'Active Trip') : 'Never active';
+
+    if (!isOnline && session && session.last_seen) {
       const mins = Math.round(ageMs / 60000);
 
       // If they are connected but just don't have an active trip, show standby state
-      if (isSessionFresh && !hasActiveTrip) {
+      if (isSessionFresh) {
         lastSeenStr = 'Connected - Idle (No active trip)';
       } else {
         let formattedTime = '';
@@ -104,7 +117,7 @@ function renderBusCards() {
         else if (hours > 0) formattedTime = `${hours} hour${hours > 1 ? 's' : ''} ago`;
         else formattedTime = `${mins} min${mins !== 1 ? 's' : ''} ago`;
 
-        lastSeenStr = isOnline ? 'Active Now' : `Last active: ${formattedTime}`;
+        lastSeenStr = `Last active: ${formattedTime}`;
       }
     }
 
@@ -223,6 +236,7 @@ function subscribeToStudentSync() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'buses' }, () => loadStudentDashboard())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_sessions' }, () => loadStudentDashboard())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => loadStudentDashboard())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'current_bus_locations' }, () => loadStudentDashboard())
     .subscribe();
 }
 
@@ -231,8 +245,10 @@ document.addEventListener('DOMContentLoaded', () => {
   loadStudentDashboard();
   subscribeToStudentSync();
 
-  // Hard refresh the tab every 30 seconds as requested
+  // Smoothly refresh live online status every 15 seconds without jarring full-page reload
   setInterval(() => {
-    window.location.reload();
-  }, 30000);
+    if (document.visibilityState === 'visible') {
+      loadStudentDashboard();
+    }
+  }, 15000);
 });

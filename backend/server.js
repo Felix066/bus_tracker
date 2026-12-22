@@ -1667,10 +1667,11 @@ app.get('/api/public/buses', async (req, res) => {
       return res.status(404).json({ error: 'Institution not found or inactive' });
     }
 
-    const [busesRes, sessionsRes, tripsRes] = await Promise.all([
+    const [busesRes, sessionsRes, tripsRes, locationsRes] = await Promise.all([
       supabase.from('buses').select('*').eq('institution_id', institutionId).order('id'),
       supabase.from('driver_sessions').select('*').eq('institution_id', institutionId),
-      supabase.from('trips').select('bus_id').eq('status', 'active').eq('institution_id', institutionId)
+      supabase.from('trips').select('bus_id, started_at').eq('status', 'active').eq('institution_id', institutionId),
+      supabase.from('current_bus_locations').select('bus_id, updated_at').eq('institution_id', institutionId)
     ]);
 
     if (busesRes.error) {
@@ -1699,7 +1700,8 @@ app.get('/api/public/buses', async (req, res) => {
       serverTime: new Date(nowMs).toISOString(),
       buses: busesRes.data || [],
       sessions: normalizedSessions,
-      activeTrips: tripsRes.data || []
+      activeTrips: tripsRes.data || [],
+      locations: locationsRes.data || []
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
