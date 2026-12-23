@@ -281,6 +281,9 @@ function updateTripRouteLine(remainingCoords, fullCoords) {
         opacity: 0.9
       }).addTo(map);
     }
+    if (typeof tripRemainingRouteLine.bringToFront === 'function') {
+      tripRemainingRouteLine.bringToFront();
+    }
   }
 }
 
