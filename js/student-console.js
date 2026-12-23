@@ -121,14 +121,14 @@ function startETAHeartbeat(token) {
  * ALL students watching the same bus share ONE ETA calculation.
  */
 function subscribeToETAChannel() {
-    if (new Date().getHours() >= 12) return;
+    if (currentTripType === 'evening' || currentTripType === 'afternoon') return;
     if (!busId || !window.supabase) return;
     if (etaRealtimeChannel) supabase.removeChannel(etaRealtimeChannel);
 
     etaRealtimeChannel = supabase
         .channel(`bus-eta-${busId}`)
         .on('broadcast', { event: 'eta_update' }, ({ payload }) => {
-            if (new Date().getHours() >= 12) return;
+            if (currentTripType === 'evening' || currentTripType === 'afternoon') return;
             if (typeof RoadETA !== 'undefined') {
                 // Get current smoothed speed for local ETA computation if needed
                 const lastSpeed = typeof lastGPSSpeedKmh !== 'undefined' ? lastGPSSpeedKmh : 0;
@@ -231,7 +231,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentTripType = trip.trip_type;
     const isTripActive = trip.status === 'active';
 
-    const isAfternoon = new Date().getHours() >= 12 || currentTripType === 'evening' || currentTripType === 'afternoon';
+    const isAfternoon = currentTripType === 'evening' || currentTripType === 'afternoon';
     const destSection = document.getElementById('dest-eta-section');
     if (destSection) {
         if (isAfternoon) {
