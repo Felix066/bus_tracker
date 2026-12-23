@@ -13,10 +13,14 @@ const VIEWER_TTL_MS       = parseInt(process.env.VIEWER_TTL_MS       || '60000',
 const CLEANUP_INTERVAL_MS = parseInt(process.env.VIEWER_CLEANUP_MS   || '30000', 10);
 const MAX_SESSIONS_PER_STUDENT = 5; // prevent abuse
 
-// Map<busId, Map<sessionId, ViewerSession>>
+// Map<scopeKey, { busId, institutionId, sessions: Map<sessionId, ViewerSession> }>
 const viewers = new Map();
 
 let cleanupHandle = null;
+
+function makeScopeKey(busId, institutionId = null) {
+  return institutionId ? `${institutionId}::${busId}` : busId;
+}
 
 /**
  * Start the background cleanup interval to evict expired sessions.
@@ -29,18 +33,17 @@ function startCleanupInterval() {
 }
 
 /**
- * Register a new viewer session for a bus.
+ * Register a new viewer session for a bus (scoped per institution).
  * Returns the sessionId to be stored by the client.
- * @param {string} busId
- * @param {string} studentId
- * @returns {string} sessionId
  */
-function registerViewer(busId, studentId) {
-  if (!viewers.has(busId)) {
-    viewers.set(busId, new Map());
+function registerViewer(busId, studentId, institutionId = null) {
+  const key = makeScopeKey(busId, institutionId);
+  if (!viewers.has(key)) {
+    viewers.set(key, { busId, institutionId: institutionId || null, sessions: new Map() });
   }
 
-  const busViewers = viewers.get(busId);
+  const entry = viewers.get(key);
+  const busViewers = entry.sessions;
 
   // Enforce per-student session limit (anti-abuse)
   let studentSessions = 0;
@@ -48,7 +51,6 @@ function registerViewer(busId, studentId) {
     if (session.studentId === studentId) studentSessions++;
   }
   if (studentSessions >= MAX_SESSIONS_PER_STUDENT) {
-    // Evict the oldest session for this student
     for (const [sid, session] of busViewers.entries()) {
       if (session.studentId === studentId) {
         busViewers.delete(sid);
@@ -68,9 +70,8 @@ function registerViewer(busId, studentId) {
   const countBefore = busViewers.size - 1;
   console.log(`[ETA_VIEWER_JOIN] bus=${busId} session=${sessionId.slice(0, 8)} student=${studentId} count=${busViewers.size}`);
 
-  // Notify poller ONLY when this is the FIRST viewer (count was 0)
   if (countBefore === 0) {
-    ETAPollerManager.onViewerJoin(busId);
+    ETAPollerManager.onViewerJoin(busId, institutionId);
   }
 
   return sessionId;
@@ -78,33 +79,41 @@ function registerViewer(busId, studentId) {
 
 /**
  * Remove a viewer session (called on best-effort unregister from client).
- * @param {string} busId
- * @param {string} sessionId
+ * Searches across scopes when institutionId is omitted (e.g. sendBeacon /leave).
  */
-function unregisterViewer(busId, sessionId) {
-  const busViewers = viewers.get(busId);
-  if (!busViewers || !busViewers.has(sessionId)) return;
-
-  busViewers.delete(sessionId);
-  console.log(`[ETA_VIEWER_LEAVE] bus=${busId} session=${sessionId.slice(0, 8)} count=${busViewers.size}`);
-
-  if (busViewers.size === 0) {
-    ETAPollerManager.onViewerLeave(busId);
+function unregisterViewer(busId, sessionId, institutionId = null) {
+  const keys = institutionId ? [makeScopeKey(busId, institutionId)] : Array.from(viewers.keys());
+  for (const key of keys) {
+    const entry = viewers.get(key);
+    if (!entry) continue;
+    if (entry.busId !== busId && key !== busId) continue;
+    if (!entry.sessions.has(sessionId)) continue;
+    entry.sessions.delete(sessionId);
+    console.log(`[ETA_VIEWER_LEAVE] bus=${entry.busId} session=${sessionId.slice(0, 8)} count=${entry.sessions.size}`);
+    if (entry.sessions.size === 0) {
+      ETAPollerManager.onViewerLeave(entry.busId, entry.institutionId);
+    }
+    return;
   }
 }
 
 /**
  * Refresh a viewer's TTL — called by the client heartbeat endpoint.
- * Returns true if the session is valid, false if it has already expired.
- * @param {string} busId
- * @param {string} sessionId
- * @returns {boolean}
  */
-function heartbeat(busId, sessionId) {
-  const busViewers = viewers.get(busId);
-  if (!busViewers) return false;
+function heartbeat(busId, sessionId, institutionId = null) {
+  const key = makeScopeKey(busId, institutionId);
+  let entry = viewers.get(key);
+  if (!entry && !institutionId) {
+    for (const candidate of viewers.values()) {
+      if (candidate.busId === busId && candidate.sessions.has(sessionId)) {
+        entry = candidate;
+        break;
+      }
+    }
+  }
+  if (!entry) return false;
 
-  const session = busViewers.get(sessionId);
+  const session = entry.sessions.get(sessionId);
   if (!session) return false;
 
   const now = Date.now();
@@ -115,22 +124,19 @@ function heartbeat(busId, sessionId) {
 
 /**
  * Get current viewer count for a bus.
- * @param {string} busId
- * @returns {number}
  */
-function getViewerCount(busId) {
-  return viewers.get(busId)?.size || 0;
+function getViewerCount(busId, institutionId = null) {
+  const key = makeScopeKey(busId, institutionId);
+  if (viewers.has(key)) return viewers.get(key).sessions.size;
+  return 0;
 }
 
 /**
  * Validate that a sessionId belongs to the given student on the given bus.
- * @param {string} busId
- * @param {string} sessionId
- * @param {string} studentId
- * @returns {boolean}
  */
-function validateSession(busId, sessionId, studentId) {
-  const session = viewers.get(busId)?.get(sessionId);
+function validateSession(busId, sessionId, studentId, institutionId = null) {
+  const key = makeScopeKey(busId, institutionId);
+  const session = viewers.get(key)?.sessions.get(sessionId);
   if (!session) return false;
   if (session.studentId !== studentId) return false;
   if (Date.now() > session.expiresAt) return false;
@@ -142,30 +148,31 @@ function validateSession(busId, sessionId, studentId) {
  */
 function cleanupExpired() {
   const now = Date.now();
-  for (const [busId, busViewers] of viewers.entries()) {
+  for (const [key, entry] of viewers.entries()) {
+    const busViewers = entry.sessions;
     const countBefore = busViewers.size;
     for (const [sessionId, session] of busViewers.entries()) {
       if (now > session.expiresAt) {
         busViewers.delete(sessionId);
-        console.log(`[ETA_VIEWER_EXPIRED] bus=${busId} session=${sessionId.slice(0, 8)}`);
+        console.log(`[ETA_VIEWER_EXPIRED] bus=${entry.busId} session=${sessionId.slice(0, 8)}`);
       }
     }
     const countAfter = busViewers.size;
-    // If all viewers expired, notify the poller
     if (countBefore > 0 && countAfter === 0) {
-      console.log(`[ViewerService] All viewers expired for ${busId} — stopping poller`);
-      ETAPollerManager.onViewerLeave(busId);
+      console.log(`[ViewerService] All viewers expired for ${entry.busId} — stopping poller`);
+      ETAPollerManager.onViewerLeave(entry.busId, entry.institutionId);
     }
   }
 }
 
 /**
- * Get snapshot of all bus viewer counts (for admin monitoring).
+ * Get snapshot of all bus viewer counts (optionally scoped to one institution).
  */
-function getAllViewerCounts() {
+function getAllViewerCounts(institutionId = null) {
   const result = {};
-  for (const [busId, busViewers] of viewers.entries()) {
-    result[busId] = busViewers.size;
+  for (const entry of viewers.values()) {
+    if (institutionId && entry.institutionId !== institutionId) continue;
+    result[entry.busId] = (result[entry.busId] || 0) + entry.sessions.size;
   }
   return result;
 }

@@ -120,4 +120,24 @@ async function invalidateAll() {
   }
 }
 
-module.exports = { init, get, getStale, set, markStale, invalidateAll };
+/**
+ * Invalidate all ETA cache entries belonging to one institution.
+ * Falls back safely when institutionId is omitted.
+ */
+async function invalidateByInstitution(institutionId) {
+  if (!supabase) return;
+  if (!institutionId) return invalidateAll();
+  try {
+    const past = new Date(0).toISOString();
+    const { error } = await supabase
+      .from('bus_eta_cache')
+      .update({ expires_at: past, status: 'STALE', updated_at: new Date().toISOString() })
+      .like('bus_id', `${institutionId}::%`);
+    if (error) console.error('[ETACache] invalidateByInstitution error:', error.message);
+    else console.log(`[ETACache] Caches invalidated for institution ${institutionId}`);
+  } catch (e) {
+    console.error('[ETACache] invalidateByInstitution exception:', e.message);
+  }
+}
+
+module.exports = { init, get, getStale, set, markStale, invalidateAll, invalidateByInstitution };

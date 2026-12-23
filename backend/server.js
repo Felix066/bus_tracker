@@ -113,16 +113,18 @@ function startTripHealthMonitor() {
 
 startTripHealthMonitor();
 
-// Load current destination into ETAPollerManager memory on startup (non-blocking)
+// Load all institution destinations into ETAPollerManager memory on startup (non-blocking)
 (async () => {
   try {
-    const { data } = await supabase.from('destinations').select('*').eq('id', 1).single();
-    if (data) {
-      ETAPollerManager.setDestination(data);
-      console.log('[Startup] Destination loaded:', data.name);
+    const { data } = await supabase.from('destinations').select('*');
+    if (Array.isArray(data) && data.length > 0) {
+      for (const row of data) {
+        ETAPollerManager.setDestination(row, row.institution_id || null);
+      }
+      console.log(`[Startup] Loaded ${data.length} institution destination(s)`);
     }
   } catch (e) {
-    console.warn('[Startup] Could not load destination:', e.message);
+    console.warn('[Startup] Could not load destinations:', e.message);
   }
 })();
 
@@ -1114,12 +1116,17 @@ app.post('/api/auth/logout-driver', async (req, res) => {
 
     const decoded = jwt.verify(token, JWT_SECRET);
     if (decoded.assignedBus) {
-      // 1. Mark driver session offline
-      await supabase.from('driver_sessions').update({ is_online: false }).eq('bus_id', decoded.assignedBus);
-      // 2. End any active trip for this bus
-      await supabase.from('trips').update({ status: 'completed' })
+      // 1. Mark driver session offline (tenant-scoped)
+      let sesUpdate = supabase.from('driver_sessions').update({ is_online: false }).eq('bus_id', decoded.assignedBus);
+      if (decoded.institution_id) sesUpdate = sesUpdate.eq('institution_id', decoded.institution_id);
+      await sesUpdate;
+      // 2. End any active trip for this bus (tenant-scoped + completed_at)
+      let tripUpdate = supabase.from('trips')
+        .update({ status: 'completed', completed_at: new Date().toISOString() })
         .eq('bus_id', decoded.assignedBus)
         .eq('status', 'active');
+      if (decoded.institution_id) tripUpdate = tripUpdate.eq('institution_id', decoded.institution_id);
+      await tripUpdate;
     }
     res.json({ success: true });
   } catch (error) {
@@ -1513,14 +1520,17 @@ app.post('/api/trip/end', requireRole(['driver']), async (req, res) => {
       return res.status(403).json({ error: 'You did not start this trip' });
     }
 
-    const { data, error } = await supabase
+    let endQuery = supabase
       .from('trips')
       .update({
         status: 'completed',
         completed_at: new Date().toISOString()
       })
-      .eq('id', trip_id)
-      .select();
+      .eq('id', trip_id);
+    if (req.user.institution_id) {
+      endQuery = endQuery.eq('institution_id', req.user.institution_id);
+    }
+    const { data, error } = await endQuery.select();
 
     if (error) return res.status(500).json({ error: error.message });
 
@@ -1528,10 +1538,14 @@ app.post('/api/trip/end', requireRole(['driver']), async (req, res) => {
     if (tripData?.bus_id) {
       const busNum = String(tripData.bus_id).replace(/\D/g, '');
       const searchId = busNum ? `Bus ${busNum}` : tripData.bus_id;
-      await supabase
+      let locReset = supabase
         .from('current_bus_locations')
         .update({ speed_kmh: 0, updated_at: new Date().toISOString() })
         .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${tripData.bus_id}"`);
+      if (req.user.institution_id) {
+        locReset = locReset.eq('institution_id', req.user.institution_id);
+      }
+      await locReset;
     }
 
     res.json({ success: true, trip: data[0] });
@@ -1955,6 +1969,7 @@ app.post('/api/trip/:trip_id/route/reroute', requireRole(['driver']), async (req
 });
 
 // Public / Student: Retrieve saved road route & remaining progress (strictly tenant-isolated)
+// Supports lightweight delta polling via ?known_version=N&client_slice=1 (avoids re-sending 500 KB JSONB every 3s).
 app.get('/api/public/trip/:trip_id/route', async (req, res) => {
   try {
     const { trip_id } = req.params;
@@ -1963,9 +1978,19 @@ app.get('/api/public/trip/:trip_id/route', async (req, res) => {
       return res.status(400).json({ error: 'Valid institution_id query parameter is required.' });
     }
 
-    const { data: trip, error } = await supabase
+    const clientSlice = String(req.query.client_slice || '') === '1';
+    const knownVersionRaw = req.query.known_version;
+    const knownVersion = knownVersionRaw !== undefined && knownVersionRaw !== '' ? Number(knownVersionRaw) : NaN;
+    const includeFullParam = req.query.include_full !== 'false';
+
+    // Select lightweight metadata first when client already holds a cached version
+    const baseCols = 'id, bus_id, institution_id, trip_type, status, route_status, route_provider, route_total_m, route_progress_m, route_progress_fraction, route_segment_index, route_version, route_updated_at, deviation_count, deviation_detected_at, last_reliable_lat, last_reliable_lng, last_reliable_accuracy, last_reliable_at, dest_name, dest_lat, dest_lng';
+    const needFullInitially = !clientSlice || !Number.isFinite(knownVersion) || knownVersion <= 0;
+    const selectCols = needFullInitially ? `${baseCols}, route_geometry` : baseCols;
+
+    let { data: trip, error } = await supabase
       .from('trips')
-      .select('id, bus_id, institution_id, trip_type, status, route_status, route_provider, route_geometry, route_total_m, route_progress_m, route_progress_fraction, route_segment_index, route_version, route_updated_at, deviation_count, deviation_detected_at, last_reliable_lat, last_reliable_lng, last_reliable_accuracy, last_reliable_at, dest_name, dest_lat, dest_lng')
+      .select(selectCols)
       .eq('id', trip_id)
       .maybeSingle();
 
@@ -1976,7 +2001,7 @@ app.get('/api/public/trip/:trip_id/route', async (req, res) => {
     }
 
     // Phase 8: Never expose morning route geometry during evening trips
-    if (trip.trip_type !== 'morning' || !Array.isArray(trip.route_geometry) || trip.route_geometry.length < 2) {
+    if (trip.trip_type !== 'morning' || (trip.route_status !== 'ready' && (!Array.isArray(trip.route_geometry) || trip.route_geometry.length < 2))) {
       return res.json({
         success: true,
         trip_id: trip.id,
@@ -1993,11 +2018,72 @@ app.get('/api/public/trip/:trip_id/route', async (req, res) => {
       });
     }
 
+    const currentVersion = Number(trip.route_version) || 1;
+    // Fast path: client already cached this exact route_version and slices locally (< 400 bytes!)
+    if (clientSlice && Number.isFinite(knownVersion) && knownVersion === currentVersion) {
+      return res.json({
+        success: true,
+        trip_id: trip.id,
+        bus_id: trip.bus_id,
+        trip_type: trip.trip_type,
+        status: trip.status,
+        route_status: trip.route_status,
+        route_provider: trip.route_provider,
+        route_version: currentVersion,
+        unchanged_full: true,
+        dest_name: trip.dest_name || null,
+        dest_lat: trip.dest_lat ?? null,
+        dest_lng: trip.dest_lng ?? null,
+        route_total_m: trip.route_total_m || 0,
+        route_progress_m: trip.route_progress_m || 0,
+        route_progress_fraction: trip.route_progress_fraction || 0,
+        route_segment_index: trip.route_segment_index || 0,
+        deviation_active: (Number(trip.deviation_count) || 0) >= getGpsConfig().deviationConfirmCount,
+        last_reliable_lat: trip.last_reliable_lat ?? null,
+        last_reliable_lng: trip.last_reliable_lng ?? null,
+        last_reliable_accuracy: trip.last_reliable_accuracy ?? null,
+        last_reliable_at: trip.last_reliable_at || null,
+        route_updated_at: trip.route_updated_at || null,
+        serverTime: new Date().toISOString()
+      });
+    }
+
+    // Client had stale version (e.g. reroute occurred) — fetch geometry once
+    if (!Array.isArray(trip.route_geometry)) {
+      const geoRes = await supabase
+        .from('trips')
+        .select('route_geometry')
+        .eq('id', trip_id)
+        .eq('institution_id', institutionId)
+        .maybeSingle();
+      if (geoRes.error || !geoRes.data) {
+        return res.status(503).json({ error: 'Database unavailable.' });
+      }
+      trip.route_geometry = geoRes.data.route_geometry;
+    }
+
+    if (!Array.isArray(trip.route_geometry) || trip.route_geometry.length < 2) {
+      return res.json({
+        success: true,
+        trip_id: trip.id,
+        bus_id: trip.bus_id,
+        trip_type: trip.trip_type,
+        status: trip.status,
+        route_status: trip.route_status || 'pending_gps',
+        full_route_geometry: [],
+        remaining_route_geometry: [],
+        route_progress_m: 0,
+        route_progress_fraction: 0,
+        last_reliable_at: trip.last_reliable_at || null,
+        serverTime: new Date().toISOString()
+      });
+    }
+
     const anchor = (Number.isFinite(Number(trip.last_reliable_lat)) && Number.isFinite(Number(trip.last_reliable_lng)))
       ? [Number(trip.last_reliable_lat), Number(trip.last_reliable_lng)]
       : trip.route_geometry[Math.min(trip.route_geometry.length - 1, Number(trip.route_segment_index) || 0)];
 
-    return res.json({
+    const payload = {
       success: true,
       trip_id: trip.id,
       bus_id: trip.bus_id,
@@ -2005,11 +2091,11 @@ app.get('/api/public/trip/:trip_id/route', async (req, res) => {
       status: trip.status,
       route_status: trip.route_status,
       route_provider: trip.route_provider,
-      route_version: trip.route_version || 1,
+      route_version: currentVersion,
+      unchanged_full: false,
       dest_name: trip.dest_name || null,
       dest_lat: trip.dest_lat ?? null,
       dest_lng: trip.dest_lng ?? null,
-      full_route_geometry: trip.route_geometry,
       remaining_route_geometry: buildRemainingRoute(trip.route_geometry, trip.route_segment_index || 0, anchor),
       route_total_m: trip.route_total_m || 0,
       route_progress_m: trip.route_progress_m || 0,
@@ -2022,7 +2108,11 @@ app.get('/api/public/trip/:trip_id/route', async (req, res) => {
       last_reliable_at: trip.last_reliable_at || null,
       route_updated_at: trip.route_updated_at || null,
       serverTime: new Date().toISOString()
-    });
+    };
+    if (includeFullParam || knownVersion !== currentVersion) {
+      payload.full_route_geometry = trip.route_geometry;
+    }
+    return res.json(payload);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -2077,7 +2167,7 @@ app.get('/api/trip/:bus_id', async (req, res) => {
 
     let query = supabase
       .from('trips')
-      .select('*')
+      .select('id, bus_id, driver_id, institution_id, trip_type, status, current_stop_index, started_at, completed_at, route_status, route_provider, route_version, route_total_m, route_progress_m, route_progress_fraction, route_segment_index, route_updated_at, deviation_count, last_reliable_lat, last_reliable_lng, last_reliable_accuracy, last_reliable_at, dest_name, dest_lat, dest_lng')
       .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`)
       .eq('status', 'active');
     if (institution_id && typeof institution_id === 'string') {
@@ -3092,10 +3182,10 @@ app.post('/api/admin/destination', requireRole(['admin']), async (req, res) => {
       action_text: `Set destination to: ${name.trim()} (${lat.toFixed(4)}, ${lon.toFixed(4)})`
     });
 
-    // Invalidate routing cache when destination changes
+    // Invalidate routing cache when destination changes (scoped to this institution)
     routeCache.clear();
-    await ETACache.invalidateAll();
-    ETAPollerManager.setDestination(data);
+    await ETACache.invalidateByInstitution(instId);
+    ETAPollerManager.setDestination(data, instId);
 
     res.json({ success: true, destination: data });
   } catch (err) {
@@ -3256,23 +3346,23 @@ function formatETADuration(minutes) {
 
 // POST /api/buses/:busId/view — Register as an active viewer of a bus
 // Returns sessionId the client must use for heartbeat and unregister calls.
-app.post('/api/buses/:busId/view', verifyRole, (req, res) => {
+app.post('/api/buses/:busId/view', verifyRole, async (req, res) => {
   try {
     const busId = decodeURIComponent(req.params.busId);
     const studentId = req.user.user_id || req.user.email || 'anonymous';
+    const instId = req.user.institution_id || null;
 
     if (!busId || busId.length > 50) {
       return res.status(400).json({ error: 'Invalid busId' });
     }
 
-    // After 12:00 PM in Indian Standard Time (IST), buses travel away from college.
-    // Destination (college) ETA polling is completely disabled in afternoon/evening.
-    const istHour = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" })).getHours();
-    if (istHour >= 12) {
-      return res.json({ success: true, sessionId: 'afternoon_disabled', busId, disabled: true, message: 'Destination ETA disabled after 12:00 PM IST' });
+    // Phase 8: Use explicit trip_type === 'morning' instead of hardcoded 12:00 PM clock check
+    const isMorning = await ETAPollerManager.isBusOnMorningTrip(busId, instId);
+    if (!isMorning) {
+      return res.json({ success: true, sessionId: 'evening_disabled', busId, disabled: true, message: 'Destination ETA enabled for morning trips only' });
     }
 
-    const sessionId = ViewerService.registerViewer(busId, studentId);
+    const sessionId = ViewerService.registerViewer(busId, studentId, instId);
     res.json({ success: true, sessionId, busId });
   } catch (err) {
     console.error('[view-register] Error:', err);
@@ -3285,7 +3375,8 @@ app.delete('/api/buses/:busId/view', verifyRole, (req, res) => {
   try {
     const busId = decodeURIComponent(req.params.busId);
     const { sessionId } = req.body;
-    if (sessionId) ViewerService.unregisterViewer(busId, sessionId);
+    const instId = req.user.institution_id || null;
+    if (sessionId) ViewerService.unregisterViewer(busId, sessionId, instId);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: 'Internal server error' });
@@ -3314,17 +3405,18 @@ app.post('/api/buses/:busId/heartbeat', verifyRole, (req, res) => {
   try {
     const busId = decodeURIComponent(req.params.busId);
     const { sessionId } = req.body;
+    const instId = req.user.institution_id || null;
 
     if (!sessionId) {
       return res.status(400).json({ error: 'sessionId required' });
     }
 
-    // Ignore heartbeats for disabled afternoon sessions
-    if (sessionId === 'afternoon_disabled') {
+    // Ignore heartbeats for disabled non-morning sessions
+    if (sessionId === 'afternoon_disabled' || sessionId === 'evening_disabled') {
       return res.json({ success: true, disabled: true });
     }
 
-    const valid = ViewerService.heartbeat(busId, sessionId);
+    const valid = ViewerService.heartbeat(busId, sessionId, instId);
     if (!valid) {
       // Session expired — client should re-register
       return res.status(410).json({ error: 'Session expired', reregister: true });
@@ -3341,27 +3433,29 @@ app.post('/api/buses/:busId/heartbeat', verifyRole, (req, res) => {
 app.get('/api/buses/:busId/eta', verifyRole, async (req, res) => {
   try {
     const busId = decodeURIComponent(req.params.busId);
+    const instId = req.user.institution_id || null;
+    const cacheKey = ETAPollerManager.makeScopeKey(busId, instId);
 
-    // After 12 PM in IST, destination ETA is disabled
-    const istHour = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" })).getHours();
-    if (istHour >= 12) {
+    // Phase 8: Use explicit trip_type === 'morning' instead of hardcoded 12:00 PM clock check
+    const isMorning = await ETAPollerManager.isBusOnMorningTrip(busId, instId);
+    if (!isMorning) {
       return res.json({
         success: true,
-        status: 'AFTERNOON_DISABLED',
+        status: 'EVENING_DISABLED',
         eta_minutes: null,
         eta_formatted: null,
-        message: 'Destination ETA disabled after 12:00 PM IST',
+        message: 'Destination ETA enabled for morning trips only',
         viewer_count: 0
       });
     }
 
     // Try fresh cache first
-    let cached = await ETACache.get(busId);
+    let cached = await ETACache.get(cacheKey);
     let status = 'FRESH';
 
     if (!cached) {
       // Try stale cache as fallback
-      cached = await ETACache.getStale(busId);
+      cached = await ETACache.getStale(cacheKey);
       status = cached ? 'STALE' : 'UNAVAILABLE';
     }
 
@@ -3371,7 +3465,7 @@ app.get('/api/buses/:busId/eta', verifyRole, async (req, res) => {
         status: 'UNAVAILABLE',
         eta_minutes: null,
         eta_formatted: '--',
-        viewer_count: ViewerService.getViewerCount(busId)
+        viewer_count: ViewerService.getViewerCount(busId, instId)
       });
     }
 
@@ -3385,7 +3479,7 @@ app.get('/api/buses/:busId/eta', verifyRole, async (req, res) => {
       distance_meters: cached.distance_meters,
       provider: cached.provider,
       calculated_at: cached.calculated_at,
-      viewer_count: ViewerService.getViewerCount(busId)
+      viewer_count: ViewerService.getViewerCount(busId, instId)
     });
   } catch (err) {
     console.error('[bus-eta] Error:', err);
@@ -3393,11 +3487,12 @@ app.get('/api/buses/:busId/eta', verifyRole, async (req, res) => {
   }
 });
 
-// GET /api/admin/eta-monitor — Admin monitoring of ETA optimization metrics
+// GET /api/admin/eta-monitor — Admin monitoring of ETA optimization metrics (tenant-scoped)
 app.get('/api/admin/eta-monitor', requireRole(['admin']), (req, res) => {
   try {
-    const busData = ETAPollerManager.getMonitoringData();
-    const viewerCounts = ViewerService.getAllViewerCounts();
+    const instId = req.user.institution_id || null;
+    const busData = ETAPollerManager.getMonitoringData(instId);
+    const viewerCounts = ViewerService.getAllViewerCounts(instId);
 
     // Merge viewer counts in
     for (const bus of busData) {

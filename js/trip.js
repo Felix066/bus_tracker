@@ -263,6 +263,10 @@ async function startTrip() {
 
     activeTripId = trip.id;
     currentTripType = trip.trip_type || tripType;
+    if (tripSelect) {
+        tripSelect.value = currentTripType;
+        tripSelect.disabled = true;
+    }
     currentRouteStatus = trip.route_status || (currentTripType === 'morning' ? 'pending_gps' : 'not_applicable');
     currentFullRouteGeometry = Array.isArray(trip.route_geometry) ? trip.route_geometry : null;
     routeGenRetryAfterMs = 0;
@@ -885,6 +889,8 @@ async function endTrip() {
     localStorage.removeItem(PENDING_GPS_STORAGE_KEY);
     currentRouteStatus = 'not_applicable';
     currentFullRouteGeometry = null;
+    const tripSelectEnd = document.getElementById('trip-select');
+    if (tripSelectEnd) tripSelectEnd.disabled = false;
     hideRouteStatusHint();
     if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
     if (gpsFlushTimer) {
@@ -936,6 +942,11 @@ async function recoverActiveTrip() {
 
     activeTripId       = trip.id;
     currentTripType    = trip.trip_type;
+    const tripSelectRecover = document.getElementById('trip-select');
+    if (tripSelectRecover) {
+        tripSelectRecover.value = trip.trip_type || 'morning';
+        tripSelectRecover.disabled = true;
+    }
     currentRouteStatus = trip.route_status || (trip.trip_type === 'morning' ? 'pending_gps' : 'not_applicable');
     currentFullRouteGeometry = Array.isArray(trip.route_geometry) ? trip.route_geometry : null;
 

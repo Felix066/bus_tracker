@@ -62,6 +62,7 @@ function createHarness() {
   function makeQuery(table) {
     const state = {
       filters: [],
+      selectCols: null,
       orderBy: null,
       limitVal: null,
       singleMode: null,
@@ -71,8 +72,21 @@ function createHarness() {
     };
 
     const builder = {
-      select() { return builder; },
+      select(cols) {
+        if (typeof cols === 'string' && cols.trim() && cols.trim() !== '*') {
+          state.selectCols = cols.split(',').map((c) => c.trim()).filter(Boolean);
+        }
+        return builder;
+      },
       eq(col, val) { state.filters.push({ col, val }); return builder; },
+      or(expr) {
+        const clauses = String(expr || '').split(',').map((part) => {
+          const m = part.trim().match(/^([a-zA-Z0-9_]+)\.eq\."?([^"]*)"?$/);
+          return m ? { col: m[1], val: m[2] } : null;
+        }).filter(Boolean);
+        if (clauses.length) state.filters.push({ orClauses: clauses });
+        return builder;
+      },
       in(col, vals) { state.filters.push({ col, inVals: vals }); return builder; },
       not(col, op, val) { state.filters.push({ col, notOp: op, notVal: val }); return builder; },
       order(col, opts = {}) { state.orderBy = { col, ascending: opts.ascending !== false }; return builder; },
@@ -110,7 +124,9 @@ function createHarness() {
 
     function matches(row) {
       for (const f of state.filters) {
-        if (f.inVals) {
+        if (f.orClauses) {
+          if (!f.orClauses.some((c) => row[c.col] === c.val)) return false;
+        } else if (f.inVals) {
           if (!f.inVals.includes(row[f.col])) return false;
         } else if (f.notOp === 'eq') {
           if (row[f.col] === f.notVal) return false;
@@ -183,7 +199,14 @@ function createHarness() {
         return { data: removed, error: null };
       }
 
-      let filtered = rows.filter(matches).map((r) => ({ ...r }));
+      let filtered = rows.filter(matches).map((r) => {
+        if (!state.selectCols) return { ...r };
+        const projected = {};
+        for (const c of state.selectCols) {
+          if (Object.prototype.hasOwnProperty.call(r, c)) projected[c] = r[c];
+        }
+        return projected;
+      });
       if (state.orderBy) {
         const { col, ascending } = state.orderBy;
         filtered.sort((a, b) => {
@@ -615,6 +638,52 @@ function requestJson(serverUrl, method, urlPath, body = null, headers = {}) {
         assert.ok(Math.abs(pub.json.full_route_geometry[0][0] - t.startLat) < 0.0002);
         assert.ok(pub.json.route_progress_m > 0);
       }
+    });
+
+    await runTest('P10.2: Delta route polling skips full geometry; summary omits blob; logout & ETA are tenant-scoped', async () => {
+      const target = await requestJson(serverUrl, 'GET', `/api/trip/Bus%201?institution_id=${INST_A}`);
+      assert.strictEqual(target.status, 200);
+      assert.ok(target.json.trip && target.json.trip.id, 'Lightweight trip lookup must return active trip');
+      assert.strictEqual(target.json.trip.route_geometry, undefined, 'GET /api/trip/:bus_id must not return full route_geometry blob');
+
+      const tripId = target.json.trip.id;
+      const version = target.json.trip.route_version || 1;
+      const delta = await requestJson(
+        serverUrl,
+        'GET',
+        `/api/public/trip/${tripId}/route?institution_id=${INST_A}&client_slice=1&known_version=${version}`
+      );
+      assert.strictEqual(delta.status, 200);
+      assert.strictEqual(delta.json.unchanged_full, true, 'Matching known_version must return unchanged_full: true');
+      assert.strictEqual(delta.json.full_route_geometry, undefined, 'Delta response must omit full_route_geometry');
+      assert.strictEqual(delta.json.remaining_route_geometry, undefined, 'Delta response must omit remaining_route_geometry');
+
+      // Static audit checks for server logout tenant filter, ETA scoping, student-console fixes & driver selector
+      const rootDir = path.resolve(__dirname, '../..');
+      const serverSrc = fs.readFileSync(path.join(rootDir, 'backend/server.js'), 'utf8');
+      const logoutBlock = serverSrc.substring(serverSrc.indexOf("app.post('/api/auth/logout-driver'"), serverSrc.indexOf("app.get('/api/auth/verify'"));
+      assert.strictEqual(logoutBlock.includes("eq('institution_id', decoded.institution_id)"), true, 'logout-driver must scope updates by institution_id');
+      assert.strictEqual(logoutBlock.includes('completed_at'), true, 'logout-driver must set completed_at');
+
+      const etaPoller = require('../src/eta/ETAPollerManager');
+      etaPoller.setDestination({ name: 'Inst A Gate', latitude: 9.29, longitude: 76.61 }, INST_A);
+      etaPoller.setDestination({ name: 'Inst B Gate', latitude: 10.12, longitude: 76.45 }, INST_B);
+      assert.strictEqual(etaPoller.getDestination(INST_A).name, 'Inst A Gate');
+      assert.strictEqual(etaPoller.getDestination(INST_B).name, 'Inst B Gate');
+      assert.strictEqual(etaPoller.makeScopeKey('Bus 1', INST_A) !== etaPoller.makeScopeKey('Bus 1', INST_B), true);
+
+      const scJs = fs.readFileSync(path.join(rootDir, 'js/student-console.js'), 'utf8');
+      assert.strictEqual(scJs.includes("sp.get('bus')"), true, 'student-console.js must read ?bus= for lastEndedTripId');
+      assert.strictEqual(scJs.includes('removeBusMarker()'), true, 'student-console.js must call removeBusMarker()');
+      assert.strictEqual(scJs.includes('client_slice=1'), true, 'student-console.js must use delta route polling');
+      const domLoadBlock = scJs.substring(scJs.indexOf("document.addEventListener('DOMContentLoaded'"));
+      assert.strictEqual(domLoadBlock.indexOf('const trip = await getTripInfo(busId);') < domLoadBlock.indexOf('registerAsViewer();'), true, 'registerAsViewer must run after getTripInfo resolves');
+
+      const roadEtaJs = fs.readFileSync(path.join(rootDir, 'js/road-eta.js'), 'utf8');
+      assert.strictEqual(roadEtaJs.includes('new Date().getHours() >= 12'), false, 'road-eta.js must not use hardcoded 12 PM clock checks');
+
+      const drvHtml = fs.readFileSync(path.join(rootDir, 'driver-dashboard.html'), 'utf8');
+      assert.strictEqual(drvHtml.includes('id="trip-select"'), true, 'driver-dashboard.html must provide Morning/Evening selector');
     });
   } finally {
     setRoutingAdapter(null);

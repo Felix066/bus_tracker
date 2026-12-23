@@ -6,9 +6,19 @@ let busId = null;
 
 let lastLocationUpdatedAt = 0;
 let lastEndedTripId = null;
+let cachedRouteTripId = null;
+let cachedRouteVersion = 0;
+let cachedFullRouteGeometry = null;
+let cachedRouteSegmentIndex = -1;
+let cachedRouteUpdatedAt = null;
 try {
-    const urlBus = new URLSearchParams(window.location.search).get('busId') || '';
-    lastEndedTripId = sessionStorage.getItem('lastEndedTripId_' + urlBus) || null;
+    const sp = new URLSearchParams(window.location.search);
+    const rawBusParam = sp.get('bus') || sp.get('busId') || '';
+    const busNum = rawBusParam.replace(/\D/g, '');
+    const normalizedBus = busNum ? `Bus ${busNum}` : rawBusParam.trim();
+    lastEndedTripId = normalizedBus
+        ? (sessionStorage.getItem('lastEndedTripId_' + normalizedBus) || sessionStorage.getItem('lastEndedTripId_' + rawBusParam) || null)
+        : null;
 } catch (e) {}
 
 let lastReverseGeocodeTime = 0;
@@ -121,14 +131,16 @@ function startETAHeartbeat(token) {
  * ALL students watching the same bus share ONE ETA calculation.
  */
 function subscribeToETAChannel() {
-    if (currentTripType === 'evening' || currentTripType === 'afternoon') return;
+    if (currentTripType !== 'morning') return;
     if (!busId || !window.supabase) return;
     if (etaRealtimeChannel) supabase.removeChannel(etaRealtimeChannel);
 
+    const instId = _getActiveInstitutionId();
+    const channelName = instId ? `bus-eta-${instId}-${busId}` : `bus-eta-${busId}`;
     etaRealtimeChannel = supabase
-        .channel(`bus-eta-${busId}`)
+        .channel(channelName)
         .on('broadcast', { event: 'eta_update' }, ({ payload }) => {
-            if (currentTripType === 'evening' || currentTripType === 'afternoon') return;
+            if (currentTripType !== 'morning') return;
             if (typeof RoadETA !== 'undefined') {
                 // Get current smoothed speed for local ETA computation if needed
                 const lastSpeed = typeof lastGPSSpeedKmh !== 'undefined' ? lastGPSSpeedKmh : 0;
@@ -137,7 +149,7 @@ function subscribeToETAChannel() {
         })
         .subscribe();
 
-    console.log(`[SharedETA] Subscribed to bus-eta-${busId}`);
+    console.log(`[SharedETA] Subscribed to ${channelName}`);
 }
 
 /**
@@ -182,13 +194,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         RoadETA.init().catch(() => {});
     }
 
-    // 1c. Register as a viewer and subscribe to shared ETA Realtime channel
-    // This triggers backend ETA polling if not already running for this bus.
-    // ALL students on the same bus share ONE ETA computation.
-    subscribeToETAChannel();
-    registerAsViewer(); // non-blocking — updates arrive via Realtime
-
-    // 2. Fetch Active Trip and Initial Location in parallel
+    // 2. Fetch Active Trip and Initial Location first so explicit trip_type is known
     const trip = await getTripInfo(busId);
     const locData = await getBusLocation(busId);
     
@@ -230,6 +236,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     activeTripId = trip.id;
     currentTripType = trip.trip_type;
     const isTripActive = trip.status === 'active';
+    if (typeof RoadETA !== 'undefined' && typeof RoadETA.setTripType === 'function') {
+        RoadETA.setTripType(currentTripType);
+    }
 
     const isAfternoon = currentTripType === 'evening' || currentTripType === 'afternoon';
     const destSection = document.getElementById('dest-eta-section');
@@ -239,6 +248,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         } else {
             destSection.style.display = 'block';
         }
+    }
+
+    // Subscribe to shared ETA only for active morning trips (after trip_type is verified)
+    if (isTripActive && currentTripType === 'morning') {
+        subscribeToETAChannel();
+        registerAsViewer(); // non-blocking — updates arrive via Realtime
     }
 
     try {
@@ -311,22 +326,68 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
+function _sliceRemainingRouteLocal(fullCoords, segmentIndex, anchor) {
+    if (!Array.isArray(fullCoords) || fullCoords.length < 2) return [];
+    const safeIdx = Math.max(0, Math.min(fullCoords.length - 2, Number(segmentIndex) || 0));
+    const startPt = (Array.isArray(anchor) && anchor.length >= 2 && Number.isFinite(Number(anchor[0])) && Number.isFinite(Number(anchor[1])))
+        ? [Number(anchor[0]), Number(anchor[1])]
+        : fullCoords[safeIdx];
+    return [startPt, ...fullCoords.slice(safeIdx + 1)];
+}
+
 async function syncActiveTripRoute() {
     if (!activeTripId) return;
     const instId = _getActiveInstitutionId();
     if (!instId) return;
     try {
-        const res = await fetch(`${BACKEND_URL}/api/public/trip/${encodeURIComponent(activeTripId)}/route?institution_id=${encodeURIComponent(instId)}`);
+        const hasCache = cachedRouteTripId === activeTripId && Array.isArray(cachedFullRouteGeometry) && cachedFullRouteGeometry.length >= 2 && cachedRouteVersion > 0;
+        const params = [`institution_id=${encodeURIComponent(instId)}`];
+        if (hasCache) {
+            params.push('client_slice=1');
+            params.push(`known_version=${encodeURIComponent(cachedRouteVersion)}`);
+        }
+        const res = await fetch(`${BACKEND_URL}/api/public/trip/${encodeURIComponent(activeTripId)}/route?${params.join('&')}`);
         if (!res.ok) return;
         const data = await res.json();
         if (!data.success) return;
         if (data.trip_type === 'evening') {
+            cachedRouteTripId = null;
+            cachedRouteVersion = 0;
+            cachedFullRouteGeometry = null;
+            cachedRouteSegmentIndex = -1;
+            cachedRouteUpdatedAt = null;
             if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
             return;
         }
-        if (data.trip_type === 'morning' && Array.isArray(data.full_route_geometry) && data.full_route_geometry.length >= 2) {
+        if (data.trip_type !== 'morning' || data.route_status !== 'ready') return;
+
+        if (data.unchanged_full && hasCache) {
+            const segIdx = Number(data.route_segment_index) || 0;
+            const updAt = data.route_updated_at || null;
+            // Skip redundant polyline redraws when nothing moved
+            if (segIdx === cachedRouteSegmentIndex && updAt === cachedRouteUpdatedAt) {
+                return;
+            }
+            cachedRouteSegmentIndex = segIdx;
+            cachedRouteUpdatedAt = updAt;
+            const anchor = (Number.isFinite(Number(data.last_reliable_lat)) && Number.isFinite(Number(data.last_reliable_lng)))
+                ? [Number(data.last_reliable_lat), Number(data.last_reliable_lng)]
+                : null;
+            const remainingLocal = _sliceRemainingRouteLocal(cachedFullRouteGeometry, segIdx, anchor);
+            if (remainingLocal.length >= 2 && typeof updateTripRouteLine === 'function') {
+                updateTripRouteLine(remainingLocal, null);
+            }
+            return;
+        }
+
+        if (Array.isArray(data.full_route_geometry) && data.full_route_geometry.length >= 2) {
+            cachedRouteTripId = activeTripId;
+            cachedRouteVersion = Number(data.route_version) || 1;
+            cachedFullRouteGeometry = data.full_route_geometry;
+            cachedRouteSegmentIndex = Number(data.route_segment_index) || 0;
+            cachedRouteUpdatedAt = data.route_updated_at || null;
             if (typeof updateTripRouteLine === 'function') {
-                updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, data.full_route_geometry);
+                updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, cachedFullRouteGeometry);
             }
         }
     } catch (e) {
@@ -338,7 +399,12 @@ async function syncActiveTripRoute() {
 function _getActiveInstitutionId() {
     try {
         const raw = sessionStorage.getItem('current_institution') || localStorage.getItem('wimb_institution');
-        return raw ? (JSON.parse(raw).id || null) : null;
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.id) return parsed.id;
+        }
+        const userSes = JSON.parse(localStorage.getItem('userSession') || 'null');
+        return (userSes && userSes.institution_id) || null;
     } catch (e) {
         return null;
     }
@@ -496,6 +562,11 @@ function handleDriverOffline() {
 function handleTripEnded() {
     if (deadReckonTimer) clearInterval(deadReckonTimer);
     if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
+    cachedRouteTripId = null;
+    cachedRouteVersion = 0;
+    cachedFullRouteGeometry = null;
+    cachedRouteSegmentIndex = -1;
+    cachedRouteUpdatedAt = null;
 
     lastEndedTripId = activeTripId;
     if (busId && activeTripId) {
@@ -534,6 +605,9 @@ function handleTripEnded() {
     const locationDisplay = document.getElementById('location-display');
     if (locationDisplay) locationDisplay.textContent = '-';
     
+    if (typeof removeBusMarker === 'function') {
+        removeBusMarker();
+    }
     if (window.busMarker && window.map) {
         window.map.removeLayer(window.busMarker);
         window.busMarker = null;
@@ -547,7 +621,9 @@ function handleDriverOnline() {
     
     // Only restore green status if the trip hasn't ended.
     if (activeTripId) {
-        fetch(`${BACKEND_URL}/api/public/bus-status/${busId}?trip_id=${activeTripId}`)
+        const instId = _getActiveInstitutionId();
+        const qs = `trip_id=${encodeURIComponent(activeTripId)}${instId ? '&institution_id=' + encodeURIComponent(instId) : ''}`;
+        fetch(`${BACKEND_URL}/api/public/bus-status/${encodeURIComponent(busId)}?${qs}`)
             .then(res => res.json())
             .then(data => {
                 if (data && data.trip_status === 'active') {
@@ -666,10 +742,10 @@ function processNewLocation(lat, lon, speedKmh) {
         }
     }
 
-    // C. Update Map Marker Smoothly
+    // C. Update Map Marker Smoothly (movement-gated: calm when stationary)
     const busLabel = busId.replace(/bus\s*/i, 'B').toUpperCase();
     if (typeof updateBusMarker === 'function') {
-        updateBusMarker(lat, lon, busLabel);
+        updateBusMarker(lat, lon, busLabel, speedKmh);
     }
 
     // Proximity Background Notification

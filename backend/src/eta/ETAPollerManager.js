@@ -20,13 +20,18 @@ const ETA_POLL_INTERVAL_MS = parseInt(process.env.ETA_POLL_INTERVAL_MS || '45000
 const ETA_GRACE_PERIOD_MS  = parseInt(process.env.ETA_GRACE_PERIOD_MS  || '30000', 10);
 const ETA_GPS_MAX_AGE_MS   = parseInt(process.env.ETA_GPS_MAX_AGE_MS   || '120000', 10);
 
-// In-memory state: Map<busId, BusPollerState>
+// In-memory state: Map<stateKey, BusPollerState>
 const busState = new Map();
 
-// Destination is loaded once and cached in-memory
-let cachedDestination = null;
+// Per-institution destination cache: Map<institutionId, dest>
+const destinationsByInst = new Map();
+let cachedDestination = null; // legacy fallback when institutionId is omitted
 
 let supabase = null;
+
+function makeScopeKey(busId, institutionId = null) {
+  return institutionId ? `${institutionId}::${busId}` : busId;
+}
 
 function init(supabaseClient) {
   supabase = supabaseClient;
@@ -37,19 +42,53 @@ function init(supabaseClient) {
 
 /**
  * Update in-memory destination cache (called on startup and when admin changes destination).
+ * Scoped per institution_id so colleges never mix destinations.
  */
-function setDestination(dest) {
-  cachedDestination = dest;
-  console.log(`[ETAPollerManager] Destination updated: ${dest?.name} (${dest?.latitude}, ${dest?.longitude})`);
+function setDestination(dest, institutionId = null) {
+  const instId = institutionId || (dest && dest.institution_id) || null;
+  if (instId) {
+    destinationsByInst.set(instId, dest);
+  } else {
+    cachedDestination = dest;
+  }
+  console.log(`[ETAPollerManager] Destination updated${instId ? ` [${instId}]` : ''}: ${dest?.name} (${dest?.latitude}, ${dest?.longitude})`);
 }
 
-function getDestination() {
-  return cachedDestination;
+function getDestination(institutionId = null) {
+  if (institutionId && destinationsByInst.has(institutionId)) {
+    return destinationsByInst.get(institutionId);
+  }
+  return institutionId ? null : cachedDestination;
 }
 
-function getBusState(busId) {
-  if (!busState.has(busId)) {
-    busState.set(busId, {
+async function resolveDestination(institutionId = null) {
+  const cached = getDestination(institutionId);
+  if (cached && cached.latitude && cached.longitude) return cached;
+  if (!supabase || !institutionId) return cached;
+  try {
+    const { data } = await supabase
+      .from('destinations')
+      .select('id, name, latitude, longitude, institution_id')
+      .eq('institution_id', institutionId)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (data && data.latitude && data.longitude) {
+      destinationsByInst.set(institutionId, data);
+      return data;
+    }
+  } catch (e) {
+    console.warn(`[ETAPollerManager] Destination lookup failed for ${institutionId}:`, e.message);
+  }
+  return null;
+}
+
+function getBusState(busId, institutionId = null) {
+  const key = makeScopeKey(busId, institutionId);
+  if (!busState.has(key)) {
+    busState.set(key, {
+      busId,
+      institutionId: institutionId || null,
       pollerStatus: 'INACTIVE',
       viewerCount: 0,
       intervalHandle: null,
@@ -63,20 +102,38 @@ function getBusState(busId) {
       lastCacheStatus: 'NO_VIEWERS',
     });
   }
-  return busState.get(busId);
+  return busState.get(key);
 }
 
-function getISTHour() {
-  const istDateStr = new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" });
-  return new Date(istDateStr).getHours();
+/**
+ * Determine whether a bus is currently on an explicit morning trip.
+ * Replaces hardcoded 12:00 PM clock checks so delayed morning trips keep ETA
+ * and evening trips never poll destination ETA regardless of time of day.
+ */
+async function isBusOnMorningTrip(busId, institutionId = null) {
+  if (!supabase || !busId) return false;
+  try {
+    let query = supabase
+      .from('trips')
+      .select('trip_type')
+      .eq('bus_id', busId)
+      .eq('status', 'active');
+    if (institutionId) query = query.eq('institution_id', institutionId);
+    const { data, error } = await query.order('started_at', { ascending: false }).limit(1);
+    if (error || !data || data.length === 0) return false;
+    return data[0].trip_type === 'morning';
+  } catch (e) {
+    return false;
+  }
 }
 
 /**
  * Called by ViewerService when a student starts viewing a bus.
  * @param {string} busId
+ * @param {string|null} institutionId
  */
-function onViewerJoin(busId) {
-  const state = getBusState(busId);
+function onViewerJoin(busId, institutionId = null) {
+  const state = getBusState(busId, institutionId);
   state.viewerCount++;
 
   // Cancel any pending grace period shutdown
@@ -88,34 +145,29 @@ function onViewerJoin(busId) {
     console.log(`[ETA_VIEWER_JOIN] bus=${busId} count=${state.viewerCount}`);
   }
 
-  // If afternoon or evening in IST (>= 12 PM), college destination ETA is disabled
-  if (getISTHour() >= 12) {
-    console.log(`[ETAPollerManager] Afternoon/evening in IST (${getISTHour()}:00) — poller not started for ${busId}`);
-    return;
-  }
-
-  // Start the poller if it's not already running
+  // Start the poller if it's not already running (pollBus gates on explicit trip_type === 'morning')
   if (state.pollerStatus === 'INACTIVE' || state.pollerStatus === 'GRACE') {
-    startPoller(busId);
+    startPoller(busId, institutionId);
   }
 }
 
 /**
  * Called by ViewerService when a student stops viewing a bus.
  * @param {string} busId
+ * @param {string|null} institutionId
  */
-function onViewerLeave(busId) {
-  const state = getBusState(busId);
+function onViewerLeave(busId, institutionId = null) {
+  const state = getBusState(busId, institutionId);
   state.viewerCount = Math.max(0, state.viewerCount - 1);
   console.log(`[ETA_VIEWER_LEAVE] bus=${busId} count=${state.viewerCount}`);
 
   if (state.viewerCount === 0 && state.pollerStatus === 'ACTIVE') {
-    enterGracePeriod(busId);
+    enterGracePeriod(busId, institutionId);
   }
 }
 
-function startPoller(busId) {
-  const state = getBusState(busId);
+function startPoller(busId, institutionId = null) {
+  const state = getBusState(busId, institutionId);
 
   // Prevent duplicate pollers — critical invariant
   if (state.intervalHandle) {
@@ -124,32 +176,32 @@ function startPoller(busId) {
   }
 
   state.pollerStatus = 'ACTIVE';
-  console.log(`[ETA_POLL_START] bus=${busId} interval=${ETA_POLL_INTERVAL_MS}ms`);
+  console.log(`[ETA_POLL_START] bus=${busId} inst=${institutionId || 'global'} interval=${ETA_POLL_INTERVAL_MS}ms`);
 
   // Trigger an immediate first poll so students get ETA right away
-  pollBus(busId).catch((e) => console.error(`[ETAPollerManager] First poll error ${busId}:`, e.message));
+  pollBus(busId, institutionId).catch((e) => console.error(`[ETAPollerManager] First poll error ${busId}:`, e.message));
 
   state.intervalHandle = setInterval(() => {
-    pollBus(busId).catch((e) => console.error(`[ETAPollerManager] Poll error ${busId}:`, e.message));
+    pollBus(busId, institutionId).catch((e) => console.error(`[ETAPollerManager] Poll error ${busId}:`, e.message));
   }, ETA_POLL_INTERVAL_MS);
 }
 
-function enterGracePeriod(busId) {
-  const state = getBusState(busId);
+function enterGracePeriod(busId, institutionId = null) {
+  const state = getBusState(busId, institutionId);
   state.pollerStatus = 'GRACE';
   console.log(`[ETA_POLL_GRACE] bus=${busId} grace=${ETA_GRACE_PERIOD_MS}ms`);
 
   state.graceTimer = setTimeout(() => {
     // Recheck — a viewer might have joined during grace
-    const currentState = getBusState(busId);
+    const currentState = getBusState(busId, institutionId);
     if (currentState.viewerCount === 0) {
-      stopPoller(busId);
+      stopPoller(busId, institutionId);
     }
   }, ETA_GRACE_PERIOD_MS);
 }
 
-function stopPoller(busId) {
-  const state = getBusState(busId);
+function stopPoller(busId, institutionId = null) {
+  const state = getBusState(busId, institutionId);
   if (state.intervalHandle) {
     clearInterval(state.intervalHandle);
     state.intervalHandle = null;
@@ -164,23 +216,31 @@ function stopPoller(busId) {
 }
 
 /**
- * Core poll cycle for a single bus.
+ * Core poll cycle for a single bus (tenant-scoped).
  * Guarantees at most ONE ORS API call regardless of viewer count.
  */
-async function pollBus(busId) {
+async function pollBus(busId, institutionId = null) {
   if (!supabase) return;
+  const cacheKey = makeScopeKey(busId, institutionId);
 
-  // 1. Get latest bus GPS
-  const { data: locRows, error: locErr } = await supabase
+  // 0. Check explicit trip_type (morning only — no hardcoded 12:00 PM check)
+  const isMorning = await isBusOnMorningTrip(busId, institutionId);
+  if (!isMorning) {
+    return;
+  }
+
+  // 1. Get latest bus GPS (scoped to institution when known)
+  let locQuery = supabase
     .from('current_bus_locations')
-    .select('latitude, longitude, speed_kmh, updated_at')
-    .eq('bus_id', busId)
-    .limit(1);
+    .select('latitude, longitude, speed_kmh, updated_at, institution_id')
+    .eq('bus_id', busId);
+  if (institutionId) locQuery = locQuery.eq('institution_id', institutionId);
+  const { data: locRows, error: locErr } = await locQuery.limit(1);
 
   if (locErr || !locRows || locRows.length === 0) {
     console.warn(`[ETAPollerManager] No GPS data for ${busId}`);
-    const stale = await ETACache.getStale(busId);
-    await ETABroadcast.broadcastStatus(busId, 'UNAVAILABLE', stale);
+    const stale = await ETACache.getStale(cacheKey);
+    await ETABroadcast.broadcastStatus(busId, 'UNAVAILABLE', stale, institutionId);
     return;
   }
 
@@ -190,23 +250,22 @@ async function pollBus(busId) {
   // 2. Validate GPS freshness
   if (gpsAge > ETA_GPS_MAX_AGE_MS) {
     console.warn(`[ETAPollerManager] GPS stale for ${busId} (${Math.round(gpsAge / 1000)}s old)`);
-    const stale = await ETACache.getStale(busId);
-    await ETABroadcast.broadcastStatus(busId, 'GPS_STALE', stale);
+    const stale = await ETACache.getStale(cacheKey);
+    await ETABroadcast.broadcastStatus(busId, 'GPS_STALE', stale, institutionId);
     return;
   }
 
-  // 3. Get destination & Time Check (in Indian Standard Time)
-  const dest = cachedDestination;
-  const istHour = getISTHour();
-  if (!dest || !dest.latitude || !dest.longitude || istHour >= 12) {
-    // No destination set or evening trip (after 12 PM IST, ETA to college is not needed)
+  // 3. Get institution-specific destination
+  const effectiveInstId = institutionId || loc.institution_id || null;
+  const dest = await resolveDestination(effectiveInstId);
+  if (!dest || !dest.latitude || !dest.longitude) {
     return;
   }
 
-  const state = getBusState(busId);
+  const state = getBusState(busId, institutionId);
 
   // 4. Check cache (FRESH check)
-  const cached = await ETACache.get(busId);
+  const cached = await ETACache.get(cacheKey);
   if (cached) {
     state.cacheHitCount++;
     state.lastCacheStatus = 'FRESH';
@@ -219,7 +278,7 @@ async function pollBus(busId) {
       status: 'FRESH',
       provider: cached.provider,
       calculated_at: cached.calculated_at,
-    });
+    }, institutionId);
     return;
   }
 
@@ -228,13 +287,13 @@ async function pollBus(busId) {
   state.lastCacheStatus = 'MISS';
   console.log(`[ETA_CACHE_MISS] bus=${busId}`);
 
-  const lockAcquired = await ETALock.acquire(busId);
+  const lockAcquired = await ETALock.acquire(cacheKey);
 
   if (!lockAcquired) {
     // Another instance is already computing — wait and read the result
     console.log(`[ETA_LOCK_SKIPPED] bus=${busId} — waiting for peer to finish`);
     await new Promise((r) => setTimeout(r, 3000));
-    const freshResult = await ETACache.get(busId);
+    const freshResult = await ETACache.get(cacheKey);
     if (freshResult) {
       await ETABroadcast.broadcast(busId, {
         eta_seconds: freshResult.eta_seconds,
@@ -243,15 +302,15 @@ async function pollBus(busId) {
         status: 'FRESH',
         provider: freshResult.provider,
         calculated_at: freshResult.calculated_at,
-      });
+      }, institutionId);
     }
     return;
   }
 
   // 6. Double-check cache after acquiring lock (prevents stampede)
-  const doubleCheck = await ETACache.get(busId);
+  const doubleCheck = await ETACache.get(cacheKey);
   if (doubleCheck) {
-    await ETALock.release(busId);
+    await ETALock.release(cacheKey);
     state.cacheHitCount++;
     await ETABroadcast.broadcast(busId, {
       eta_seconds: doubleCheck.eta_seconds,
@@ -260,7 +319,7 @@ async function pollBus(busId) {
       status: 'FRESH',
       provider: doubleCheck.provider,
       calculated_at: doubleCheck.calculated_at,
-    });
+    }, institutionId);
     return;
   }
 
@@ -282,11 +341,11 @@ async function pollBus(busId) {
     console.log(`[ETA_API_SUCCESS] bus=${busId} source=${routeResult.source} latency=${Date.now() - callStart}ms`);
   } catch (apiErr) {
     console.error(`[ETA_API_FAILURE] bus=${busId}:`, apiErr.message);
-    await ETALock.release(busId);
+    await ETALock.release(cacheKey);
     // Mark cache as stale and broadcast last known
-    await ETACache.markStale(busId);
-    const lastKnown = await ETACache.getStale(busId);
-    await ETABroadcast.broadcastStatus(busId, 'STALE', lastKnown);
+    await ETACache.markStale(cacheKey);
+    const lastKnown = await ETACache.getStale(cacheKey);
+    await ETABroadcast.broadcastStatus(busId, 'STALE', lastKnown, institutionId);
     return;
   }
 
@@ -311,11 +370,11 @@ async function pollBus(busId) {
   };
 
   // 9. Store in cache
-  await ETACache.set(busId, etaData);
+  await ETACache.set(cacheKey, etaData);
   state.lastEtaMinutes = etaMinutes;
 
   // 10. Release lock before broadcasting (reduces lock hold time)
-  await ETALock.release(busId);
+  await ETALock.release(cacheKey);
   console.log(`[ETA_LOCK_RELEASED] bus=${busId}`);
 
   // 11. Broadcast to ALL students on this bus via Supabase Realtime
@@ -327,20 +386,23 @@ async function pollBus(busId) {
     status: 'FRESH',
     provider: routeResult.source,
     calculated_at: new Date().toISOString(),
-  });
+  }, institutionId);
 
   console.log(`[ETA_BROADCAST] bus=${busId} eta=${etaMinutes}min viewers=${state.viewerCount}`);
 }
 
 /**
- * Get monitoring data for all buses (for admin endpoint).
+ * Get monitoring data for all buses (optionally filtered to one institution).
  */
-function getMonitoringData() {
+function getMonitoringData(institutionId = null) {
   const buses = [];
-  for (const [busId, state] of busState.entries()) {
+  for (const [key, state] of busState.entries()) {
+    if (institutionId && state.institutionId && state.institutionId !== institutionId) continue;
+    if (institutionId && !state.institutionId) continue;
     const callsAvoided = Math.max(0, (state.viewerCount - 1) * state.apiCallCount);
     buses.push({
-      bus_id: busId,
+      bus_id: state.busId || key,
+      institution_id: state.institutionId || null,
       viewer_count: state.viewerCount,
       poller_status: state.pollerStatus,
       last_api_call: state.lastApiCall,
@@ -355,4 +417,4 @@ function getMonitoringData() {
   return buses;
 }
 
-module.exports = { init, onViewerJoin, onViewerLeave, setDestination, getDestination, getMonitoringData, getBusState };
+module.exports = { init, onViewerJoin, onViewerLeave, setDestination, getDestination, makeScopeKey, isBusOnMorningTrip, getMonitoringData, getBusState };

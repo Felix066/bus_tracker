@@ -31,6 +31,7 @@ function createBusIcon(label = 'Bus') {
 
 function initMap(tripType) {
   map = L.map('map').setView([9.1500, 76.7200], 11);
+  window.map = map;
 
   // Multiple tile server URLs to try, in order of preference.
   // The first entry is a LOCAL PROXY running on the backend server —
@@ -107,6 +108,10 @@ function initMap(tripType) {
   showCachedLocationIfAvailable();
   prewarmTileCache(map);
 
+  // Google Maps–style camera follow: pause auto-follow when user drags the map,
+  // and show a floating Recenter button to resume following the bus.
+  attachFollowControl(map);
+
   return map;
 }
 
@@ -154,6 +159,7 @@ function showCachedLocationIfAvailable() {
 
   if (!busMarker) {
     busMarker = L.marker([cached.lat, cached.lon], { icon: createBusIcon() }).addTo(map);
+    window.busMarker = busMarker;
   } else {
     busMarker.setLatLng([cached.lat, cached.lon]);
   }
@@ -163,65 +169,196 @@ function showCachedLocationIfAvailable() {
   console.log('[Cache] Showing last known location', ageSeconds, 'seconds old');
 }
 
-// UPDATE 9 — Smooth Map Marker Movement
-function animateMarker(marker, fromLat, fromLon, toLat, toLon, durationMs) {
-    const startTime = performance.now();
-  
-    function step(currentTime) {
-      const elapsed  = currentTime - startTime;
-      const progress = Math.min(elapsed / durationMs, 1);
-      const lat      = fromLat + (toLat - fromLat) * progress;
-      const lon      = fromLon + (toLon - fromLon) * progress;
-      marker.setLatLng([lat, lon]);
-      if (progress < 1) requestAnimationFrame(step);
+// UPDATE 9 — Smooth Map Marker Movement (single cancellable RAF loop)
+let activeMarkerAnimFrame = null;
+let currentBusMarkerLabel = null;
+let lastRenderedBusLat = null;
+let lastRenderedBusLon = null;
+let userPausedFollow = false;
+let recenterControlBtn = null;
+let isProgrammaticPan = false;
+
+const STATIONARY_SPEED_KMH = 2;     // <= 2 km/h treated as stopped
+const STATIONARY_JITTER_M = 10;     // ignore < 10m GPS drift while stopped
+const MOVING_THRESHOLD_M = 4;       // ignore < 4m noise while moving
+const MAX_GLIDE_DISTANCE_M = 500;   // snap directly if jump > 500m
+
+function _updateRecenterButtonVisibility() {
+  if (!recenterControlBtn) return;
+  recenterControlBtn.style.display = userPausedFollow ? 'flex' : 'none';
+}
+
+function attachFollowControl(leafletMap) {
+  if (!leafletMap || typeof L === 'undefined') return;
+
+  leafletMap.on('dragstart', () => {
+    if (!isProgrammaticPan) {
+      userPausedFollow = true;
+      _updateRecenterButtonVisibility();
     }
-  
-    requestAnimationFrame(step);
+  });
+
+  const RecenterControl = L.Control.extend({
+    options: { position: 'bottomright' },
+    onAdd: function () {
+      const btn = L.DomUtil.create('button', 'wimb-recenter-btn');
+      btn.type = 'button';
+      btn.title = 'Recenter on bus';
+      btn.setAttribute('aria-label', 'Recenter map on bus');
+      btn.innerHTML =
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<circle cx="12" cy="12" r="3"></circle>' +
+        '<circle cx="12" cy="12" r="8"></circle>' +
+        '<line x1="12" y1="2" x2="12" y2="4"></line>' +
+        '<line x1="12" y1="20" x2="12" y2="22"></line>' +
+        '<line x1="2" y1="12" x2="4" y2="12"></line>' +
+        '<line x1="20" y1="12" x2="22" y2="12"></line>' +
+        '</svg>' +
+        '<span>Recenter</span>';
+      btn.style.cssText =
+        'display:none;align-items:center;gap:6px;padding:8px 12px;' +
+        'background:#ffffff;color:#1e40af;border:1px solid #cbd5e1;' +
+        'border-radius:999px;font-family:Inter,sans-serif;font-size:12px;' +
+        'font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(15,23,42,0.16);' +
+        'margin-bottom:8px;margin-right:4px;';
+
+      L.DomEvent.disableClickPropagation(btn);
+      L.DomEvent.disableScrollPropagation(btn);
+      L.DomEvent.on(btn, 'click', (e) => {
+        L.DomEvent.preventDefault(e);
+        recenterOnBus();
+      });
+
+      recenterControlBtn = btn;
+      _updateRecenterButtonVisibility();
+      return btn;
+    }
+  });
+
+  new RecenterControl().addTo(leafletMap);
+}
+
+function recenterOnBus() {
+  userPausedFollow = false;
+  _updateRecenterButtonVisibility();
+  if (!map) return;
+  const lat = lastRenderedBusLat;
+  const lon = lastRenderedBusLon;
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    isProgrammaticPan = true;
+    map.panTo([lat, lon], { animate: true, duration: 0.6 });
+    setTimeout(() => { isProgrammaticPan = false; }, 700);
+  }
+}
+
+function animateMarker(marker, fromLat, fromLon, toLat, toLon, durationMs) {
+  if (activeMarkerAnimFrame !== null) {
+    cancelAnimationFrame(activeMarkerAnimFrame);
+    activeMarkerAnimFrame = null;
+  }
+  const startTime = performance.now();
+
+  function step(currentTime) {
+    const elapsed = currentTime - startTime;
+    const progress = Math.min(elapsed / durationMs, 1);
+    const lat = fromLat + (toLat - fromLat) * progress;
+    const lon = fromLon + (toLon - fromLon) * progress;
+    marker.setLatLng([lat, lon]);
+    if (progress < 1) {
+      activeMarkerAnimFrame = requestAnimationFrame(step);
+    } else {
+      activeMarkerAnimFrame = null;
+    }
+  }
+
+  activeMarkerAnimFrame = requestAnimationFrame(step);
 }
 
 if (typeof window.isFollowBusEnabled === 'undefined') {
-  window.isFollowBusEnabled = true; // Auto-follow bus by default
+  window.isFollowBusEnabled = true; // Auto-follow bus by default when moving
 }
 
 let lastMarkerUpdateTime = 0;
 
-function updateBusMarker(lat, lon, label = 'Bus') {
-    const targetZoom = (map && map.getZoom() < 13) ? 15 : (map ? map.getZoom() : 15);
-    const now = Date.now();
-    
-    if (!busMarker) {
-        busMarker = L.marker([lat, lon], { icon: createBusIcon(label) }).addTo(map);
-        map.setView([lat, lon], targetZoom);
-        if (typeof checkNearbyAlert === 'function') checkNearbyAlert(lat, lon);
-        lastMarkerUpdateTime = now;
-    } else {
-        const oldPos = busMarker.getLatLng();
-        let distance = 100;
-        if (typeof haversineDistance === 'function') {
-            distance = haversineDistance(oldPos.lat, oldPos.lng, lat, lon);
-        }
-        
-        if (distance >= 1) { // 1 meter threshold for smooth responsive tracking
-            // Calculate dynamic duration based on update frequency to avoid stop-and-go
-            let duration = 2500; 
-            if (lastMarkerUpdateTime > 0) {
-                duration = now - lastMarkerUpdateTime;
-                // Cap to reasonable limits (between 1.5s and 5s)
-                if (duration < 1500) duration = 1500;
-                if (duration > 5000) duration = 5000;
-            }
-            lastMarkerUpdateTime = now;
-            
-            animateMarker(busMarker, oldPos.lat, oldPos.lng, lat, lon, duration);
-            busMarker.setIcon(createBusIcon(label));
-            if (typeof checkNearbyAlert === 'function') checkNearbyAlert(lat, lon);
-        }
+function updateBusMarker(lat, lon, label = 'Bus', speedKmh = null) {
+  if (!map || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return;
+  lat = Number(lat);
+  lon = Number(lon);
+  const now = Date.now();
+  const targetZoom = map.getZoom() < 13 ? 15 : map.getZoom();
 
-        // Always ensure map is following the bus, even if it is stationary
-        if (window.isFollowBusEnabled !== false && map) {
-            map.panTo([lat, lon], { animate: true, duration: 1.0 });
-        }
+  if (!busMarker) {
+    busMarker = L.marker([lat, lon], { icon: createBusIcon(label) }).addTo(map);
+    window.busMarker = busMarker;
+    currentBusMarkerLabel = label;
+    lastRenderedBusLat = lat;
+    lastRenderedBusLon = lon;
+    isProgrammaticPan = true;
+    map.setView([lat, lon], targetZoom);
+    setTimeout(() => { isProgrammaticPan = false; }, 400);
+    if (typeof checkNearbyAlert === 'function') checkNearbyAlert(lat, lon);
+    lastMarkerUpdateTime = now;
+    return;
+  }
+
+  // Only update marker icon if label actually changed (avoids DOM flicker)
+  if (label !== currentBusMarkerLabel) {
+    busMarker.setIcon(createBusIcon(label));
+    currentBusMarkerLabel = label;
+  }
+
+  const oldPos = busMarker.getLatLng();
+  let distance = 0;
+  if (typeof haversineDistance === 'function') {
+    distance = haversineDistance(oldPos.lat, oldPos.lng, lat, lon);
+  } else {
+    const dLat = (lat - oldPos.lat) * 111320;
+    const dLon = (lon - oldPos.lng) * 111320 * Math.cos(lat * Math.PI / 180);
+    distance = Math.hypot(dLat, dLon);
+  }
+
+  // Movement & GPS jitter gate: keep marker and map completely calm while stopped
+  const hasSpeed = typeof speedKmh === 'number' && Number.isFinite(speedKmh);
+  const isStationary = hasSpeed && speedKmh <= STATIONARY_SPEED_KMH;
+  const minMoveMeters = isStationary ? STATIONARY_JITTER_M : MOVING_THRESHOLD_M;
+
+  if (distance < minMoveMeters) {
+    return; // Bus is stationary / GPS jitter — do not move marker or pan camera
+  }
+
+  // Calculate dynamic animation duration based on update cadence
+  let duration = 2000;
+  if (lastMarkerUpdateTime > 0) {
+    duration = now - lastMarkerUpdateTime;
+    if (duration < 1000) duration = 1000;
+    if (duration > 5000) duration = 5000;
+  }
+  lastMarkerUpdateTime = now;
+  lastRenderedBusLat = lat;
+  lastRenderedBusLon = lon;
+
+  if (distance > MAX_GLIDE_DISTANCE_M) {
+    if (activeMarkerAnimFrame !== null) {
+      cancelAnimationFrame(activeMarkerAnimFrame);
+      activeMarkerAnimFrame = null;
     }
+    busMarker.setLatLng([lat, lon]);
+  } else {
+    animateMarker(busMarker, oldPos.lat, oldPos.lng, lat, lon, duration);
+  }
+
+  if (typeof checkNearbyAlert === 'function') checkNearbyAlert(lat, lon);
+
+  // Google Maps–style camera follow: only pan when moving, auto-follow is active,
+  // user hasn't dragged away, and the bus approaches the edge of the viewport.
+  if (window.isFollowBusEnabled !== false && !userPausedFollow && map) {
+    const safeBounds = map.getBounds().pad(-0.2);
+    if (!safeBounds.contains([lat, lon])) {
+      isProgrammaticPan = true;
+      map.panTo([lat, lon], { animate: true, duration: 0.8 });
+      setTimeout(() => { isProgrammaticPan = false; }, 900);
+    }
+  }
 }
 
 
@@ -298,8 +435,26 @@ function clearTripRouteLine() {
   tripFullRouteLine = null;
 }
 
+function removeBusMarker() {
+  if (activeMarkerAnimFrame !== null) {
+    cancelAnimationFrame(activeMarkerAnimFrame);
+    activeMarkerAnimFrame = null;
+  }
+  if (map && busMarker) {
+    try { map.removeLayer(busMarker); } catch (e) {}
+  }
+  busMarker = null;
+  window.busMarker = null;
+  currentBusMarkerLabel = null;
+  lastRenderedBusLat = null;
+  lastRenderedBusLon = null;
+  lastMarkerUpdateTime = 0;
+}
+
 window.initMap = initMap;
 window.updateBusMarker = updateBusMarker;
+window.removeBusMarker = removeBusMarker;
+window.recenterOnBus = recenterOnBus;
 window.updateTripRouteLine = updateTripRouteLine;
 window.clearTripRouteLine = clearTripRouteLine;
 window.markStopVisited = markStopVisited;

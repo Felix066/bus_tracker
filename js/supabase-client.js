@@ -77,6 +77,21 @@ async function submitLocationSecure(latitude, longitude, speed_kmh, trip_id, bus
 // HELPER FUNCTIONS
 // ============================================================================
 
+function _getStoredInstitutionId() {
+  try {
+    const rawInst = sessionStorage.getItem('current_institution') || localStorage.getItem('wimb_institution');
+    if (rawInst) {
+      const parsed = JSON.parse(rawInst);
+      if (parsed && parsed.id) return parsed.id;
+    }
+    const userSes = JSON.parse(localStorage.getItem('userSession') || 'null');
+    if (userSes && userSes.institution_id) return userSes.institution_id;
+    const drvSes = JSON.parse(localStorage.getItem('driverSession') || 'null');
+    if (drvSes && drvSes.institution_id) return drvSes.institution_id;
+  } catch (e) {}
+  return null;
+}
+
 async function getBusLocation(bus_id) {
   // 1. Primary: Secure backend endpoint with server-verified status
   try {
@@ -90,11 +105,14 @@ async function getBusLocation(bus_id) {
   try {
     const busNum = String(bus_id).replace(/\D/g, '');
     const searchId = busNum ? `Bus ${busNum}` : bus_id;
+    const instId = _getStoredInstitutionId();
     if (window.supabase) {
-      const { data, error } = await window.supabase
+      let query = window.supabase
         .from('current_bus_locations')
         .select('*')
-        .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`)
+        .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`);
+      if (instId) query = query.eq('institution_id', instId);
+      const { data, error } = await query
         .order('updated_at', { ascending: false })
         .limit(1);
       if (!error && data && data.length > 0) return data[0];
@@ -107,7 +125,9 @@ async function getBusLocation(bus_id) {
 
 async function getBusLocationBackend(bus_id) {
   try {
-    const res = await fetch(`${BACKEND_URL}/api/location/bus/${encodeURIComponent(bus_id)}`);
+    const instId = _getStoredInstitutionId();
+    const qs = instId ? `?institution_id=${encodeURIComponent(instId)}` : '';
+    const res = await fetch(`${BACKEND_URL}/api/location/bus/${encodeURIComponent(bus_id)}${qs}`);
     if (res.ok) {
       const json = await res.json();
       return json.location || null;
@@ -117,9 +137,11 @@ async function getBusLocationBackend(bus_id) {
 }
 
 async function getTripInfo(bus_id) {
-  // 1. Primary: Secure backend endpoint
+  const instId = _getStoredInstitutionId();
+  // 1. Primary: Secure backend endpoint (lightweight summary, tenant-scoped)
   try {
-    const res = await fetch(`${BACKEND_URL}/api/trip/${encodeURIComponent(bus_id)}`);
+    const qs = instId ? `?institution_id=${encodeURIComponent(instId)}` : '';
+    const res = await fetch(`${BACKEND_URL}/api/trip/${encodeURIComponent(bus_id)}${qs}`);
     if (res.ok) {
       const json = await res.json();
       if (json.success && json.trip) return json.trip;
@@ -133,11 +155,13 @@ async function getTripInfo(bus_id) {
     if (!window.supabase) return null;
     const busNum = String(bus_id).replace(/\D/g, '');
     const searchId = busNum ? `Bus ${busNum}` : bus_id;
-    const { data, error } = await window.supabase
+    let query = window.supabase
       .from('trips')
-      .select('*')
+      .select('id, bus_id, driver_id, institution_id, trip_type, status, current_stop_index, started_at, completed_at, route_status, route_provider, route_version, route_total_m, route_progress_m, route_progress_fraction, route_segment_index, route_updated_at, deviation_count, last_reliable_lat, last_reliable_lng, last_reliable_accuracy, last_reliable_at, dest_name, dest_lat, dest_lng')
       .or(`bus_id.eq."${searchId}",bus_id.eq."Bus${busNum}",bus_id.eq."${bus_id}"`)
-      .eq('status', 'active')
+      .eq('status', 'active');
+    if (instId) query = query.eq('institution_id', instId);
+    const { data, error } = await query
       .order('started_at', { ascending: false })
       .limit(1);
     if (!error && data && data.length > 0) return data[0];
