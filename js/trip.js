@@ -18,9 +18,98 @@ let driverKalman = null;
 // Screen Wake Lock API & Background GPS Resilience
 let wakeLock = null;
 const PENDING_GPS_STORAGE_KEY = 'wimb_pending_gps';
+const STALE_QUEUE_AGE_MS = 120000; // Drop queued GPS points older than 2 min on replay
 let gpsFlushTimer = null;
 let gpsRetryBackoffMs = 3000;
 let isFlushingPendingGps = false;
+let isStartingTrip = false;
+let isGeneratingRoute = false;
+let isRerouting = false;
+let currentRouteStatus = 'not_applicable';
+let currentFullRouteGeometry = null;
+let routeGenRetryAfterMs = 0;
+
+function nextClientSeq(tripId) {
+    if (!tripId) return 1;
+    const key = `wimb_trip_seq_${tripId}`;
+    let seq = 0;
+    try { seq = parseInt(localStorage.getItem(key) || '0', 10) || 0; } catch (e) {}
+    seq += 1;
+    try { localStorage.setItem(key, String(seq)); } catch (e) {}
+    return seq;
+}
+
+function isReliableFixForRoute(accuracy) {
+    return typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0 && accuracy <= 30;
+}
+
+async function maybeGenerateMorningRoute(tripId, lat, lon, accuracy, recordedAtIso) {
+    if (!tripId || currentTripType !== 'morning') return;
+    if (currentRouteStatus === 'ready' || isGeneratingRoute) return;
+    if (Date.now() < routeGenRetryAfterMs) return;
+    if (!isReliableFixForRoute(accuracy)) return;
+
+    const token = JSON.parse(localStorage.getItem('driverSession') || '{}')?.token;
+    if (!token || !navigator.onLine) return;
+
+    isGeneratingRoute = true;
+    try {
+        const res = await fetch(`${BACKEND_URL}/api/trip/${encodeURIComponent(tripId)}/route/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ latitude: lat, longitude: lon, accuracy, recorded_at: recordedAtIso })
+        });
+        const data = await res.json();
+        if (res.ok && data.success && data.route_status === 'ready') {
+            currentRouteStatus = 'ready';
+            currentFullRouteGeometry = data.full_route_geometry || null;
+            if (typeof updateTripRouteLine === 'function') {
+                updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, currentFullRouteGeometry);
+            }
+        } else if (data && data.skipped) {
+            currentRouteStatus = 'not_applicable';
+        } else {
+            // Routing failure must NOT stop ordinary GPS tracking — retry later with backoff
+            currentRouteStatus = (data && data.route_status) || 'failed';
+            routeGenRetryAfterMs = Date.now() + 30000;
+            console.warn('[RouteGen] Failed (GPS tracking continues):', data && data.error);
+        }
+    } catch (err) {
+        currentRouteStatus = 'failed';
+        routeGenRetryAfterMs = Date.now() + 30000;
+        console.warn('[RouteGen] Network error (GPS tracking continues):', err.message);
+    } finally {
+        isGeneratingRoute = false;
+    }
+}
+
+async function maybeTriggerReroute(tripId, lat, lon, accuracy) {
+    if (!tripId || currentTripType !== 'morning' || isRerouting || !navigator.onLine) return;
+    if (!isReliableFixForRoute(accuracy)) return;
+    const token = JSON.parse(localStorage.getItem('driverSession') || '{}')?.token;
+    if (!token) return;
+    isRerouting = true;
+    try {
+        const res = await fetch(`${BACKEND_URL}/api/trip/${encodeURIComponent(tripId)}/route/reroute`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ latitude: lat, longitude: lon, accuracy })
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (data.success && data.full_route_geometry) {
+                currentFullRouteGeometry = data.full_route_geometry;
+                if (typeof updateTripRouteLine === 'function') {
+                    updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, currentFullRouteGeometry);
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('[Reroute] Skipped:', e.message);
+    } finally {
+        isRerouting = false;
+    }
+}
 
 async function requestWakeLock() {
     try {
@@ -90,6 +179,7 @@ const MAX_SAVE_INTERVAL_MS = 2500;
 const MIN_COMPUTED_MOVEMENT = 1; // meters
 
 async function startTrip() {
+    if (isStartingTrip) return; // Prevent duplicate requests on repeated taps
     const driver = JSON.parse(localStorage.getItem('driverSession'));
     let busId = driver.assignedBus || driver.busId;
     
@@ -104,16 +194,26 @@ async function startTrip() {
     }
 
     // Visual feedback for 'lag'
+    isStartingTrip = true;
     const originalText = btn.textContent;
     btn.disabled = true;
     btn.textContent = 'Starting...';
 
-    const token = JSON.parse(localStorage.getItem('driverSession'))?.token;
-    const res = await fetch(`${BACKEND_URL}/api/trip/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ bus_id: busId, trip_type: tripType })
-    });
+    let res;
+    try {
+        const token = JSON.parse(localStorage.getItem('driverSession'))?.token;
+        res = await fetch(`${BACKEND_URL}/api/trip/start`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ bus_id: busId, trip_type: tripType })
+        });
+    } catch (netErr) {
+        alert('Failed to start trip due to network error.');
+        btn.textContent = originalText;
+        btn.disabled = false;
+        isStartingTrip = false;
+        return;
+    }
     
     if (!res.ok) {
         const errData = await res.json();
@@ -121,19 +221,28 @@ async function startTrip() {
         alert("Failed to start trip: " + (errData.error || "Unknown error"));
         btn.textContent = originalText;
         btn.disabled = false;
+        isStartingTrip = false;
         return;
     }
     const { trip } = await res.json();
 
     localStorage.setItem('activeTripId', trip.id);
     localStorage.setItem('activeBusId', busId);
-    localStorage.setItem('activeTripType', tripType);
+    localStorage.setItem('activeTripType', trip.trip_type || tripType);
 
     activeTripId = trip.id;
-    currentTripType = tripType;
+    currentTripType = trip.trip_type || tripType;
+    currentRouteStatus = trip.route_status || (currentTripType === 'morning' ? 'pending_gps' : 'not_applicable');
+    currentFullRouteGeometry = Array.isArray(trip.route_geometry) ? trip.route_geometry : null;
+    routeGenRetryAfterMs = 0;
 
+    if (currentTripType === 'evening' && typeof clearTripRouteLine === 'function') {
+        clearTripRouteLine();
+    } else if (currentTripType === 'morning' && currentFullRouteGeometry && typeof updateTripRouteLine === 'function') {
+        updateTripRouteLine(trip.remaining_route_geometry || currentFullRouteGeometry, currentFullRouteGeometry);
+    }
 
-    startDriverGPS(trip.id, busId, tripType);
+    startDriverGPS(trip.id, busId, currentTripType);
     startTripTimer();
     requestWakeLock(); // Request wake lock to keep screen on
 
@@ -141,6 +250,7 @@ async function startTrip() {
     btn.textContent = 'End Trip';
     btn.style.background = '#DC2626';
     btn.onclick = endTrip;
+    isStartingTrip = false;
 
     // Show the screen-off warning banner
     const screenWarn = document.getElementById('screen-off-warning');
@@ -218,21 +328,40 @@ async function flushPendingLocationUpdates() {
     const queue = getPendingLocationQueue();
     if (queue.length === 0) return;
 
+    // Drop stale points older than STALE_QUEUE_AGE_MS so old readings never appear live
+    const nowMs = Date.now();
+    const freshQueue = queue.filter((pt) => {
+        const ts = pt.recorded_at ? new Date(pt.recorded_at).getTime() : (pt.queuedAt || 0);
+        return ts > 0 && (nowMs - ts) <= STALE_QUEUE_AGE_MS;
+    });
+    if (freshQueue.length === 0) {
+        setPendingLocationQueue([]);
+        return;
+    }
+
     isFlushingPendingGps = true;
     try {
-        // Send latest queued update first to keep live map accurate without duplicate flood
-        const latest = queue[queue.length - 1];
+        // Send latest fresh queued update with its original recorded_at and client_seq
+        const latest = freshQueue[freshQueue.length - 1];
         const result = await submitLocationSecure(
-            latest.lat, latest.lon, latest.speed, latest.tripId, latest.busId, 'driver', latest.driverId
+            latest.lat, latest.lon, latest.speed, latest.tripId, latest.busId, 'driver', latest.driverId,
+            {
+                accuracy: latest.accuracy,
+                heading_deg: latest.heading_deg,
+                client_seq: latest.client_seq,
+                recorded_at: latest.recorded_at
+            }
         );
         if (result && result.success) {
             setPendingLocationQueue([]);
             gpsRetryBackoffMs = 3000;
         } else {
+            setPendingLocationQueue(freshQueue);
             gpsRetryBackoffMs = Math.min(gpsRetryBackoffMs * 2, 30000);
             schedulePendingLocationFlush();
         }
     } catch (err) {
+        setPendingLocationQueue(freshQueue);
         gpsRetryBackoffMs = Math.min(gpsRetryBackoffMs * 2, 30000);
         schedulePendingLocationFlush();
     } finally {
@@ -241,28 +370,40 @@ async function flushPendingLocationUpdates() {
 }
 
 // OPTIMIZATION 9 — Non-blocking Background Saves with Offline Queue
-function saveLocationBackground(tripId, busId, lat, lon, speed) {
+function saveLocationBackground(tripId, busId, lat, lon, speed, meta = {}) {
     const driver = JSON.parse(localStorage.getItem('driverSession'));
     const driverId = driver ? driver.driverId : 'unknown';
+    const extra = {
+        accuracy: meta.accuracy ?? null,
+        heading_deg: meta.heading_deg ?? null,
+        client_seq: nextClientSeq(tripId),
+        recorded_at: meta.recorded_at || new Date().toISOString()
+    };
 
     if (!navigator.onLine) {
-        queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId });
+        queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId, ...extra });
         return;
     }
 
-    submitLocationSecure(lat, lon, speed, tripId, busId, 'driver', driverId)
+    submitLocationSecure(lat, lon, speed, tripId, busId, 'driver', driverId, extra)
       .then(result => {
           if (result && result.success) {
               gpsRetryBackoffMs = 3000;
+              if (result.route_update && result.route_update.matched && result.route_update.remaining_route_geometry && typeof updateTripRouteLine === 'function') {
+                  updateTripRouteLine(result.route_update.remaining_route_geometry, currentFullRouteGeometry);
+              }
+              if (result.route_update && result.route_update.should_reroute) {
+                  maybeTriggerReroute(tripId, lat, lon, extra.accuracy);
+              }
               flushPendingLocationUpdates();
           } else {
               console.warn('Location submission failed, queueing for retry:', result && result.error);
-              queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId });
+              queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId, ...extra });
           }
       })
       .catch(err => {
           console.error('Save error, queueing for retry:', err);
-          queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId });
+          queuePendingLocationUpdate({ tripId, busId, lat, lon, speed, driverId, ...extra });
       });
 }
 
@@ -302,13 +443,18 @@ async function recordStopArrival(tripId, stopName, stopIndex) {
 }
 
 // UPDATE 19 — Student-Assisted Location Improvement (The Core Hub)
-async function processNewDriverLocation(tripId, busId, smoothedLat, smoothedLon) {
+async function processNewDriverLocation(tripId, busId, smoothedLat, smoothedLon, meta = {}) {
     const roundedLat = roundCoord(smoothedLat);
     const roundedLon = roundCoord(smoothedLon);
 
+    // Trigger decoupled morning road route generation once a reliable initial GPS fix arrives
+    if (currentTripType === 'morning' && currentRouteStatus !== 'ready' && isReliableFixForRoute(meta.accuracy)) {
+        maybeGenerateMorningRoute(tripId, roundedLat, roundedLon, meta.accuracy, meta.recorded_at);
+    }
+
     // 1. Save driver location — following load control
     if (shouldSaveLocation(roundedLat, roundedLon)) {
-        saveLocationBackground(tripId, busId, roundedLat, roundedLon, lastSpeedKmh);
+        saveLocationBackground(tripId, busId, roundedLat, roundedLon, lastSpeedKmh, meta);
         lastSavedLat = roundedLat;
         lastSavedLon = roundedLon;
         lastSavedTime = Date.now();
@@ -549,7 +695,12 @@ function startDriverGPS(tripId, busId, tripType) {
 
         updateBusMarker(lat, lon, busLabel);
 
-        processNewDriverLocation(tripId, busId, lat, lon);
+        const recordedAtIso = pos.timestamp ? new Date(pos.timestamp).toISOString() : new Date(now).toISOString();
+        processNewDriverLocation(tripId, busId, lat, lon, {
+            accuracy,
+            heading_deg: (pos.coords.heading !== null && Number.isFinite(pos.coords.heading)) ? pos.coords.heading : null,
+            recorded_at: recordedAtIso
+        });
         checkStopArrivalDualRadius(lat, lon, tripType, tripId);
 
     }, (err) => {
@@ -694,7 +845,11 @@ async function endTrip() {
     localStorage.removeItem('activeTripId');
     localStorage.removeItem('activeBusId');
     localStorage.removeItem('activeTripType');
+    if (tripId) localStorage.removeItem(`wimb_trip_seq_${tripId}`);
     localStorage.removeItem(PENDING_GPS_STORAGE_KEY);
+    currentRouteStatus = 'not_applicable';
+    currentFullRouteGeometry = null;
+    if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
     if (gpsFlushTimer) {
         clearTimeout(gpsFlushTimer);
         gpsFlushTimer = null;
@@ -744,6 +899,14 @@ async function recoverActiveTrip() {
 
     activeTripId       = trip.id;
     currentTripType    = trip.trip_type;
+    currentRouteStatus = trip.route_status || (trip.trip_type === 'morning' ? 'pending_gps' : 'not_applicable');
+    currentFullRouteGeometry = Array.isArray(trip.route_geometry) ? trip.route_geometry : null;
+
+    if (trip.trip_type === 'morning' && currentFullRouteGeometry && typeof updateTripRouteLine === 'function') {
+        updateTripRouteLine(trip.remaining_route_geometry || currentFullRouteGeometry, currentFullRouteGeometry);
+    } else if (trip.trip_type === 'evening' && typeof clearTripRouteLine === 'function') {
+        clearTripRouteLine();
+    }
     
     // Point 8 — Forward only stop progression — stop index must never decrease
     const recoveredIndex = trip.current_stop_index || 0;

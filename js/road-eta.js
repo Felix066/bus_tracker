@@ -64,7 +64,19 @@ window.RoadETA = (function () {
   // =========================================================================
   async function loadDestination() {
     try {
-      const res = await fetch(`${BACKEND_URL}/api/public/destination`);
+      let institutionId = null;
+      try {
+        const rawInst = sessionStorage.getItem('current_institution') || localStorage.getItem('wimb_institution');
+        if (rawInst) institutionId = JSON.parse(rawInst)?.id || null;
+        if (!institutionId) {
+          const userSes = JSON.parse(localStorage.getItem('userSession') || 'null');
+          if (userSes && userSes.institution_id) institutionId = userSes.institution_id;
+        }
+      } catch (e) {}
+      const url = institutionId
+        ? `${BACKEND_URL}/api/public/destination?institution_id=${encodeURIComponent(institutionId)}`
+        : `${BACKEND_URL}/api/public/destination`;
+      const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.destination) {

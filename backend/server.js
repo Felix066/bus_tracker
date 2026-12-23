@@ -17,6 +17,13 @@ const { OAuth2Client } = require('google-auth-library');
 const ViewerService = require('./src/presence/ViewerService');
 const ETAPollerManager = require('./src/eta/ETAPollerManager');
 const ETACache = require('./src/eta/ETACache');
+const { getGpsConfig, classifyAccuracy, validateGpsFix } = require('./src/routing/gpsConfig');
+const { matchPointToRoute, buildRemainingRoute, evaluateDeviation } = require('./src/routing/routeGeometry');
+const { defaultRoutingAdapter } = require('./src/routing/RoutingAdapter');
+
+let routingAdapter = defaultRoutingAdapter;
+const tripStartLocks = new Map();
+const routeGenLocks = new Map();
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || '47792284104-7dncvdit6ilh47snjfm8anekv3jvavko.apps.googleusercontent.com');
 
@@ -53,7 +60,7 @@ let supabase = createClient(
 ETAPollerManager.init(supabase);
 ViewerService.startCleanupInterval();
 
-// ============================================================================
+// ================================ ============================================
 // AUTOMATED SERVER-SIDE SESSION & TRIP HEALTH MONITOR
 // Runs every 60s to detect disconnected drivers & auto-close abandoned trips
 // ============================================================================
@@ -1390,30 +1397,101 @@ app.post('/api/trip/start', requireRole(['driver']), async (req, res) => {
       return res.status(403).json({ error: 'Forbidden: Bus does not belong to your institution' });
     }
 
-    const { data, error } = await supabase
-      .from('trips')
-      .insert({
-        bus_id,
-        trip_type,
-        driver_id,
+    const explicitTripType = String(trip_type || 'morning').trim().toLowerCase();
+    if (!['morning', 'evening'].includes(explicitTripType)) {
+      return res.status(400).json({ error: 'Invalid trip_type. Must be "morning" or "evening".' });
+    }
+
+    const canonicalBusId = busData.id || bus_id;
+    const lockKey = `${req.user.institution_id}::${canonicalBusId}`;
+    while (tripStartLocks.get(lockKey)) {
+      await tripStartLocks.get(lockKey);
+    }
+
+    let releaseLock;
+    const lockPromise = new Promise((resolve) => { releaseLock = resolve; });
+    tripStartLocks.set(lockKey, lockPromise);
+
+    try {
+      // Idempotency: return existing active trip instead of creating a duplicate
+      const { data: existingTrips } = await supabase
+        .from('trips')
+        .select('*')
+        .eq('institution_id', req.user.institution_id)
+        .eq('bus_id', canonicalBusId)
+        .eq('status', 'active')
+        .order('started_at', { ascending: false })
+        .limit(1);
+
+      if (existingTrips && existingTrips.length > 0) {
+        const existingTrip = existingTrips[0];
+        await supabase.from('driver_sessions').upsert({
+          bus_id: canonicalBusId,
+          driver_name: req.user.username,
+          institution_id: req.user.institution_id,
+          is_online: true,
+          last_seen: new Date().toISOString()
+        }, { onConflict: 'bus_id' });
+        return res.json({ success: true, idempotent: true, trip: existingTrip });
+      }
+
+      // Server-verified destination snapshot for morning trips (never trust frontend coords)
+      let destSnapshot = {};
+      if (explicitTripType === 'morning') {
+        const { data: destData } = await supabase
+          .from('destinations')
+          .select('id, name, latitude, longitude')
+          .eq('institution_id', req.user.institution_id)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (destData) {
+          destSnapshot = {
+            destination_id: destData.id ?? null,
+            dest_name: destData.name || null,
+            dest_lat: destData.latitude !== undefined ? Number(destData.latitude) : null,
+            dest_lng: destData.longitude !== undefined ? Number(destData.longitude) : null
+          };
+        }
+      }
+
+      const { data, error } = await supabase
+        .from('trips')
+        .insert({
+          bus_id: canonicalBusId,
+          trip_type: explicitTripType,
+          driver_id,
+          institution_id: req.user.institution_id,
+          status: 'active',
+          started_at: new Date().toISOString(),
+          route_status: explicitTripType === 'morning' ? 'pending_gps' : 'not_applicable',
+          route_progress_m: 0,
+          route_progress_fraction: 0,
+          route_segment_index: 0,
+          route_attempts: 0,
+          route_version: 0,
+          deviation_count: 0,
+          last_seq: 0,
+          ...destSnapshot
+        })
+        .select();
+
+      if (error) return res.status(500).json({ error: error.message });
+
+      // Ensure driver_sessions immediately reflects online status when a trip starts
+      await supabase.from('driver_sessions').upsert({
+        bus_id: canonicalBusId,
+        driver_name: req.user.username,
         institution_id: req.user.institution_id,
-        status: 'active',
-        started_at: new Date().toISOString()
-      })
-      .select();
+        is_online: true,
+        last_seen: new Date().toISOString()
+      }, { onConflict: 'bus_id' });
 
-    if (error) return res.status(500).json({ error: error.message });
-
-    // Ensure driver_sessions immediately reflects online status when a trip starts
-    await supabase.from('driver_sessions').upsert({
-      bus_id: busData.id || bus_id,
-      driver_name: req.user.username,
-      institution_id: req.user.institution_id,
-      is_online: true,
-      last_seen: new Date().toISOString()
-    }, { onConflict: 'bus_id' });
-
-    res.json({ success: true, trip: data[0] });
+      return res.json({ success: true, idempotent: false, trip: data[0] });
+    } finally {
+      tripStartLocks.delete(lockKey);
+      releaseLock();
+    }
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1537,7 +1615,7 @@ app.get('/api/trip/active/me', requireRole(['driver']), async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('trips')
-      .select('id, bus_id, trip_type, started_at, current_stop_index, institution_id')
+      .select('*')
       .eq('driver_id', req.user.user_id)
       .eq('institution_id', req.user.institution_id)
       .eq('status', 'active')
@@ -1545,9 +1623,408 @@ app.get('/api/trip/active/me', requireRole(['driver']), async (req, res) => {
       .limit(1);
 
     if (error) return res.status(500).json({ error: error.message });
-    res.json({ success: true, trip: data && data.length > 0 ? data[0] : null });
+    const trip = data && data.length > 0 ? data[0] : null;
+    if (trip && trip.trip_type === 'morning' && Array.isArray(trip.route_geometry) && trip.route_geometry.length >= 2) {
+      const anchor = (Number.isFinite(Number(trip.last_reliable_lat)) && Number.isFinite(Number(trip.last_reliable_lng)))
+        ? [Number(trip.last_reliable_lat), Number(trip.last_reliable_lng)]
+        : trip.route_geometry[Math.min(trip.route_geometry.length - 1, Number(trip.route_segment_index) || 0)];
+      trip.remaining_route_geometry = buildRemainingRoute(trip.route_geometry, trip.route_segment_index || 0, anchor);
+    } else if (trip) {
+      trip.remaining_route_geometry = [];
+    }
+    res.json({ success: true, trip });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Phase 3: Idempotent Morning Road Route Generation (decoupled from trip activation)
+app.post('/api/trip/:trip_id/route/generate', requireRole(['driver']), async (req, res) => {
+  const { trip_id } = req.params;
+  const driver_id = req.user.user_id;
+  const instId = req.user.institution_id;
+  const { latitude, longitude, accuracy, recorded_at } = req.body || {};
+
+  // Serialize concurrent requests for the same trip
+  while (routeGenLocks.get(trip_id)) {
+    await routeGenLocks.get(trip_id);
+  }
+  let releaseRouteLock;
+  const lockPromise = new Promise((resolve) => { releaseRouteLock = resolve; });
+  routeGenLocks.set(trip_id, lockPromise);
+
+  try {
+    const { data: trip, error: tripErr } = await supabase
+      .from('trips')
+      .select('*')
+      .eq('id', trip_id)
+      .eq('driver_id', driver_id)
+      .single();
+
+    if (tripErr || !trip) {
+      return res.status(403).json({ error: 'Forbidden: Trip not found or does not belong to this driver.' });
+    }
+    if (trip.institution_id !== instId) {
+      return res.status(403).json({ error: 'Forbidden: Cross-institution route generation rejected.' });
+    }
+    if (trip.status !== 'active') {
+      return res.status(400).json({ error: 'Trip is no longer active.' });
+    }
+
+    // Phase 8: Explicit trip_type check (never rely on 12:00 PM clock check)
+    if (trip.trip_type !== 'morning') {
+      return res.json({
+        success: true,
+        skipped: true,
+        reason: 'evening_trip_no_routing',
+        route_status: 'not_applicable',
+        gpsContinues: true
+      });
+    }
+
+    // Idempotent: return already-saved route without calling routing API again
+    if (trip.route_status === 'ready' && Array.isArray(trip.route_geometry) && trip.route_geometry.length >= 2) {
+      const anchor = (Number.isFinite(Number(trip.last_reliable_lat)) && Number.isFinite(Number(trip.last_reliable_lng)))
+        ? [Number(trip.last_reliable_lat), Number(trip.last_reliable_lng)]
+        : trip.route_geometry[0];
+      return res.json({
+        success: true,
+        idempotent: true,
+        route_status: 'ready',
+        route_provider: trip.route_provider,
+        full_route_geometry: trip.route_geometry,
+        remaining_route_geometry: buildRemainingRoute(trip.route_geometry, trip.route_segment_index || 0, anchor),
+        route_total_m: trip.route_total_m,
+        route_progress_m: trip.route_progress_m || 0,
+        route_progress_fraction: trip.route_progress_fraction || 0,
+        route_version: trip.route_version || 1
+      });
+    }
+
+    // Validate reliable initial GPS reading before calling routing API
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ error: 'Valid initial GPS coordinates are required.', route_status: 'pending_gps', gpsContinues: true });
+    }
+
+    const gpsCfg = getGpsConfig();
+    const accInfo = classifyAccuracy(accuracy, gpsCfg);
+    if (!accInfo.reliableForRoute) {
+      return res.status(422).json({
+        success: false,
+        route_status: 'pending_gps',
+        reason: 'initial_gps_unreliable',
+        accuracy_tier: accInfo.tier,
+        max_allowed_accuracy_m: gpsCfg.acceptableMaxM,
+        gpsContinues: true,
+        error: `Waiting for reliable GPS fix (accuracy ${accInfo.value ?? 'invalid'}m, tier: ${accInfo.tier}).`
+      });
+    }
+
+    // Derive destination strictly from DB record for trip.institution_id (never trust frontend coords)
+    const { data: destData, error: destErr } = await supabase
+      .from('destinations')
+      .select('id, name, latitude, longitude')
+      .eq('institution_id', instId)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (destErr || !destData || !Number.isFinite(Number(destData.latitude)) || !Number.isFinite(Number(destData.longitude))) {
+      await supabase.from('trips').update({
+        route_status: 'failed',
+        route_error: 'No destination configured for institution.',
+        route_attempts: (Number(trip.route_attempts) || 0) + 1
+      }).eq('id', trip_id).eq('institution_id', instId);
+      return res.status(404).json({
+        success: false,
+        route_status: 'failed',
+        gpsContinues: true,
+        error: 'No destination configured for this institution.'
+      });
+    }
+
+    await supabase.from('trips').update({ route_status: 'generating' }).eq('id', trip_id).eq('institution_id', instId);
+
+    const startRecordedAt = recorded_at && Number.isFinite(new Date(recorded_at).getTime())
+      ? new Date(recorded_at).toISOString()
+      : new Date().toISOString();
+
+    let routeResult;
+    try {
+      routeResult = await routingAdapter.computeRoute(
+        { lat, lng },
+        { lat: Number(destData.latitude), lng: Number(destData.longitude) }
+      );
+    } catch (routeErr) {
+      await supabase.from('trips').update({
+        start_lat: lat,
+        start_lng: lng,
+        start_accuracy: accInfo.value,
+        start_recorded_at: startRecordedAt,
+        route_status: 'failed',
+        route_error: routeErr.message,
+        route_attempts: (Number(trip.route_attempts) || 0) + 1
+      }).eq('id', trip_id).eq('institution_id', instId);
+      return res.status(502).json({
+        success: false,
+        route_status: 'failed',
+        gpsContinues: true,
+        error: `Routing provider unavailable: ${routeErr.message}`
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: updatedTrip, error: updErr } = await supabase
+      .from('trips')
+      .update({
+        start_lat: lat,
+        start_lng: lng,
+        start_accuracy: accInfo.value,
+        start_recorded_at: startRecordedAt,
+        destination_id: destData.id ?? null,
+        dest_name: destData.name || null,
+        dest_lat: Number(destData.latitude),
+        dest_lng: Number(destData.longitude),
+        route_geometry: routeResult.geometry,
+        original_route_geometry: routeResult.geometry,
+        route_provider: routeResult.provider,
+        route_status: 'ready',
+        route_generated_at: nowIso,
+        route_error: null,
+        route_attempts: (Number(trip.route_attempts) || 0) + 1,
+        route_version: 1,
+        route_total_m: routeResult.distance_m,
+        route_progress_m: 0,
+        route_progress_fraction: 0,
+        route_segment_index: 0,
+        route_updated_at: nowIso,
+        last_reliable_lat: lat,
+        last_reliable_lng: lng,
+        last_reliable_accuracy: accInfo.value,
+        last_reliable_at: startRecordedAt
+      })
+      .eq('id', trip_id)
+      .eq('institution_id', instId)
+      .select()
+      .single();
+
+    if (updErr) {
+      return res.status(503).json({ success: false, route_status: 'failed', gpsContinues: true, error: updErr.message });
+    }
+
+    return res.json({
+      success: true,
+      idempotent: false,
+      route_status: 'ready',
+      route_provider: routeResult.provider,
+      full_route_geometry: routeResult.geometry,
+      remaining_route_geometry: routeResult.geometry,
+      route_total_m: routeResult.distance_m,
+      route_progress_m: 0,
+      route_progress_fraction: 0,
+      route_version: 1,
+      trip: updatedTrip
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message, gpsContinues: true });
+  } finally {
+    routeGenLocks.delete(trip_id);
+    releaseRouteLock();
+  }
+});
+
+// Phase 7: Controlled Rerouting after confirmed deviation (preserves original_route_geometry & history)
+app.post('/api/trip/:trip_id/route/reroute', requireRole(['driver']), async (req, res) => {
+  const { trip_id } = req.params;
+  const driver_id = req.user.user_id;
+  const instId = req.user.institution_id;
+  const { latitude, longitude, accuracy } = req.body || {};
+
+  while (routeGenLocks.get(trip_id)) {
+    await routeGenLocks.get(trip_id);
+  }
+  let releaseRouteLock;
+  routeGenLocks.set(trip_id, new Promise((resolve) => { releaseRouteLock = resolve; }));
+
+  try {
+    const { data: trip, error: tripErr } = await supabase
+      .from('trips')
+      .select('*')
+      .eq('id', trip_id)
+      .eq('driver_id', driver_id)
+      .eq('institution_id', instId)
+      .single();
+
+    if (tripErr || !trip || trip.status !== 'active') {
+      return res.status(403).json({ error: 'Active trip not found for this driver.' });
+    }
+    if (trip.trip_type !== 'morning') {
+      return res.json({ success: true, skipped: true, reason: 'evening_trip_no_routing' });
+    }
+
+    const gpsCfg = getGpsConfig();
+    const accInfo = classifyAccuracy(accuracy, gpsCfg);
+    if (!accInfo.reliableForRoute) {
+      return res.status(422).json({ success: false, reason: 'unreliable_gps_no_reroute', accuracy_tier: accInfo.tier });
+    }
+
+    const lastRerouteMs = trip.last_reroute_at ? new Date(trip.last_reroute_at).getTime() : 0;
+    const nowMs = Date.now();
+    const currentVersion = Number(trip.route_version) || 1;
+    if (currentVersion - 1 >= gpsCfg.maxReroutesPerTrip) {
+      return res.status(429).json({ success: false, error: 'Maximum reroutes reached for this trip.' });
+    }
+    if (lastRerouteMs && (nowMs - lastRerouteMs) < gpsCfg.rerouteCooldownMs) {
+      return res.status(429).json({ success: false, error: 'Reroute cooldown active.' });
+    }
+    if ((Number(trip.deviation_count) || 0) < gpsCfg.deviationConfirmCount) {
+      return res.status(409).json({ success: false, error: 'Persistent deviation has not been confirmed yet.' });
+    }
+
+    const { data: destData } = await supabase
+      .from('destinations')
+      .select('id, name, latitude, longitude')
+      .eq('institution_id', instId)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!destData) {
+      return res.status(404).json({ success: false, error: 'Destination not configured for this institution.' });
+    }
+
+    const routeResult = await routingAdapter.computeRoute(
+      { lat: Number(latitude), lng: Number(longitude) },
+      { lat: Number(destData.latitude), lng: Number(destData.longitude) }
+    );
+
+    const history = Array.isArray(trip.route_history) ? [...trip.route_history] : [];
+    if (Array.isArray(trip.route_geometry)) {
+      history.push({
+        version: currentVersion,
+        provider: trip.route_provider,
+        replaced_at: new Date(nowMs).toISOString(),
+        progress_m: trip.route_progress_m || 0,
+        geometry: trip.route_geometry
+      });
+    }
+
+    const newVersion = currentVersion + 1;
+    const { data: updated, error: updErr } = await supabase
+      .from('trips')
+      .update({
+        route_geometry: routeResult.geometry,
+        original_route_geometry: trip.original_route_geometry || trip.route_geometry || routeResult.geometry,
+        route_history: history.slice(-5),
+        route_provider: routeResult.provider,
+        route_status: 'ready',
+        route_version: newVersion,
+        route_total_m: routeResult.distance_m,
+        route_progress_m: 0,
+        route_progress_fraction: 0,
+        route_segment_index: 0,
+        deviation_count: 0,
+        deviation_detected_at: null,
+        last_reroute_at: new Date(nowMs).toISOString(),
+        route_updated_at: new Date(nowMs).toISOString()
+      })
+      .eq('id', trip_id)
+      .eq('institution_id', instId)
+      .select()
+      .single();
+
+    if (updErr) return res.status(503).json({ success: false, error: updErr.message });
+
+    return res.json({
+      success: true,
+      route_version: newVersion,
+      route_provider: routeResult.provider,
+      full_route_geometry: routeResult.geometry,
+      remaining_route_geometry: routeResult.geometry,
+      original_route_geometry: updated.original_route_geometry,
+      route_total_m: routeResult.distance_m
+    });
+  } catch (err) {
+    return res.status(502).json({ success: false, error: err.message, gpsContinues: true });
+  } finally {
+    routeGenLocks.delete(trip_id);
+    releaseRouteLock();
+  }
+});
+
+// Public / Student: Retrieve saved road route & remaining progress (strictly tenant-isolated)
+app.get('/api/public/trip/:trip_id/route', async (req, res) => {
+  try {
+    const { trip_id } = req.params;
+    const institutionId = req.query.institution_id;
+    if (!institutionId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(institutionId))) {
+      return res.status(400).json({ error: 'Valid institution_id query parameter is required.' });
+    }
+
+    const { data: trip, error } = await supabase
+      .from('trips')
+      .select('id, bus_id, institution_id, trip_type, status, route_status, route_provider, route_geometry, route_total_m, route_progress_m, route_progress_fraction, route_segment_index, route_version, route_updated_at, deviation_count, deviation_detected_at, last_reliable_lat, last_reliable_lng, last_reliable_accuracy, last_reliable_at, dest_name, dest_lat, dest_lng')
+      .eq('id', trip_id)
+      .maybeSingle();
+
+    if (error) return res.status(503).json({ error: 'Database unavailable.' });
+    if (!trip) return res.status(404).json({ error: 'Trip not found.' });
+    if (trip.institution_id && trip.institution_id !== institutionId) {
+      return res.status(403).json({ error: 'Forbidden: Cross-institution route access rejected.' });
+    }
+
+    // Phase 8: Never expose morning route geometry during evening trips
+    if (trip.trip_type !== 'morning' || !Array.isArray(trip.route_geometry) || trip.route_geometry.length < 2) {
+      return res.json({
+        success: true,
+        trip_id: trip.id,
+        bus_id: trip.bus_id,
+        trip_type: trip.trip_type,
+        status: trip.status,
+        route_status: trip.trip_type === 'morning' ? (trip.route_status || 'pending_gps') : 'not_applicable',
+        full_route_geometry: [],
+        remaining_route_geometry: [],
+        route_progress_m: 0,
+        route_progress_fraction: 0,
+        last_reliable_at: trip.last_reliable_at || null,
+        serverTime: new Date().toISOString()
+      });
+    }
+
+    const anchor = (Number.isFinite(Number(trip.last_reliable_lat)) && Number.isFinite(Number(trip.last_reliable_lng)))
+      ? [Number(trip.last_reliable_lat), Number(trip.last_reliable_lng)]
+      : trip.route_geometry[Math.min(trip.route_geometry.length - 1, Number(trip.route_segment_index) || 0)];
+
+    return res.json({
+      success: true,
+      trip_id: trip.id,
+      bus_id: trip.bus_id,
+      trip_type: trip.trip_type,
+      status: trip.status,
+      route_status: trip.route_status,
+      route_provider: trip.route_provider,
+      route_version: trip.route_version || 1,
+      dest_name: trip.dest_name || null,
+      dest_lat: trip.dest_lat ?? null,
+      dest_lng: trip.dest_lng ?? null,
+      full_route_geometry: trip.route_geometry,
+      remaining_route_geometry: buildRemainingRoute(trip.route_geometry, trip.route_segment_index || 0, anchor),
+      route_total_m: trip.route_total_m || 0,
+      route_progress_m: trip.route_progress_m || 0,
+      route_progress_fraction: trip.route_progress_fraction || 0,
+      route_segment_index: trip.route_segment_index || 0,
+      deviation_active: (Number(trip.deviation_count) || 0) >= getGpsConfig().deviationConfirmCount,
+      last_reliable_lat: trip.last_reliable_lat ?? null,
+      last_reliable_lng: trip.last_reliable_lng ?? null,
+      last_reliable_accuracy: trip.last_reliable_accuracy ?? null,
+      last_reliable_at: trip.last_reliable_at || null,
+      route_updated_at: trip.route_updated_at || null,
+      serverTime: new Date().toISOString()
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -1670,7 +2147,7 @@ app.get('/api/public/buses', async (req, res) => {
     const [busesRes, sessionsRes, tripsRes, locationsRes] = await Promise.all([
       supabase.from('buses').select('*').eq('institution_id', institutionId).order('id'),
       supabase.from('driver_sessions').select('*').eq('institution_id', institutionId),
-      supabase.from('trips').select('bus_id, started_at').eq('status', 'active').eq('institution_id', institutionId),
+      supabase.from('trips').select('id, bus_id, started_at, trip_type, route_status').eq('status', 'active').eq('institution_id', institutionId),
       supabase.from('current_bus_locations').select('bus_id, updated_at').eq('institution_id', institutionId)
     ]);
 
@@ -1833,10 +2310,15 @@ app.get('/api/geocode/reverse', async (req, res) => {
 // ============================================================================
 
 app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
-  const { latitude, longitude, speed_kmh, trip_id, bus_id, source_role, source_user_id } = req.body;
+  const {
+    latitude, longitude, speed_kmh, trip_id, bus_id,
+    accuracy, accuracy_m, heading_deg, client_seq, recorded_at
+  } = req.body;
   const driver_id = req.user.user_id;
 
   try {
+    const gpsCfg = getGpsConfig();
+
     // 1. Coordinates validation
     const lat = parseFloat(latitude);
     const lon = parseFloat(longitude);
@@ -1847,7 +2329,7 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
     // 2. SECURITY CHECK: Verify this driver actually started this active trip & owns institution
     const { data: tripData, error: tripError } = await supabase
       .from('trips')
-      .select('id, status, institution_id')
+      .select('*')
       .eq('id', trip_id)
       .eq('driver_id', driver_id)
       .eq('bus_id', bus_id)
@@ -1865,38 +2347,48 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
       return res.status(400).json({ error: 'Trip is no longer active.' });
     }
 
-    // 3. Existing location row check for delta computation & hot-table overwrite
+    // 3. Existing location row check for delta computation, sequence & staleness validation
     const { data: existingLoc } = await supabase
       .from('current_bus_locations')
-      .select('bus_id, latitude, longitude, updated_at')
+      .select('*')
       .eq('bus_id', bus_id)
-      .single();
+      .maybeSingle();
 
-    let verifiedSpeed = (typeof speed_kmh === 'number' && !isNaN(speed_kmh) && speed_kmh >= 0) ? speed_kmh : 0;
+    const rawAccuracy = accuracy !== undefined ? accuracy : accuracy_m;
+    const isSameTripLoc = Boolean(existingLoc && existingLoc.trip_id === trip_id);
+    const prevState = {
+      prevLat: isSameTripLoc && existingLoc.latitude !== undefined ? parseFloat(existingLoc.latitude)
+        : (tripData.last_reliable_lat !== undefined && tripData.last_reliable_lat !== null ? parseFloat(tripData.last_reliable_lat) : NaN),
+      prevLng: isSameTripLoc && existingLoc.longitude !== undefined ? parseFloat(existingLoc.longitude)
+        : (tripData.last_reliable_lng !== undefined && tripData.last_reliable_lng !== null ? parseFloat(tripData.last_reliable_lng) : NaN),
+      lastRecordedAt: (isSameTripLoc && (existingLoc.recorded_at || existingLoc.updated_at)) || tripData.last_reliable_at || null,
+      lastSeq: Number(tripData.last_seq) || (isSameTripLoc ? Number(existingLoc?.client_seq) : 0) || 0
+    };
 
-    // Server-side velocity validation & anti-teleportation check
-    if (existingLoc && existingLoc.latitude && existingLoc.longitude && existingLoc.updated_at) {
-      const prevLat = parseFloat(existingLoc.latitude);
-      const prevLon = parseFloat(existingLoc.longitude);
-      const prevTime = new Date(existingLoc.updated_at).getTime();
-      const timeDeltaSec = (Date.now() - prevTime) / 1000;
+    const validation = validateGpsFix({
+      lat,
+      lng: lon,
+      accuracy: rawAccuracy,
+      speedKmh: (typeof speed_kmh === 'number' && !isNaN(speed_kmh) && speed_kmh >= 0) ? speed_kmh : 0,
+      clientSeq: client_seq,
+      recordedAt: recorded_at
+    }, prevState, Date.now(), gpsCfg);
 
-      if (timeDeltaSec > 0 && timeDeltaSec < 120) {
-        const distMeters = haversineMeters(prevLat, prevLon, lat, lon);
-        const calculatedSpeedKmh = (distMeters / timeDeltaSec) * 3.6;
-
-        // If distance jumped > 3km in < 10 seconds (teleportation/glitch), reject jump
-        if (distMeters > 3000 && calculatedSpeedKmh > 180) {
-          console.warn(`[GPS Sanity] Anomalous GPS teleport rejected for ${bus_id}: jumped ${distMeters.toFixed(0)}m in ${timeDeltaSec.toFixed(1)}s`);
-          return res.status(400).json({ error: 'GPS anomaly detected: impossible position jump rejected.' });
-        }
-
-        // If client reported 0 or missing speed, use server-computed speed
-        if (!speed_kmh || speed_kmh <= 0) {
-          verifiedSpeed = Math.round(calculatedSpeedKmh);
-        }
+    if (!validation.accepted) {
+      if (validation.ignoreAsStale) {
+        return res.json({
+          success: true,
+          ignored: true,
+          reason: validation.reason,
+          accuracy_tier: validation.accuracyInfo.tier
+        });
       }
+      console.warn(`[GPS Sanity] Rejected for ${bus_id}: ${validation.reason}`);
+      return res.status(400).json({ error: 'GPS anomaly detected: impossible position jump rejected.', reason: validation.reason });
     }
+
+    const verifiedSpeed = validation.impliedSpeedKmh;
+    const nowIso = new Date().toISOString();
 
     // 4. Update or create driver session heartbeat automatically with location ping
     await supabase.from('driver_sessions').upsert({
@@ -1904,35 +2396,111 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
       driver_name: req.user.username,
       is_online: true,
       institution_id: req.user.institution_id,
-      last_seen: new Date().toISOString()
+      last_seen: nowIso
     }, { onConflict: 'bus_id' });
 
-    // 5. Hot table overwrite
+    // 5. Phase 4, 5, 7 & 8: Morning-only dynamic route progress matching & persistence
+    let routeUpdate = null;
+    const tripPatch = {};
+    if (validation.clientSeq !== null) {
+      tripPatch.last_seq = validation.clientSeq;
+    }
+
+    if (validation.reliableForRoute) {
+      tripPatch.last_reliable_lat = lat;
+      tripPatch.last_reliable_lng = lon;
+      tripPatch.last_reliable_accuracy = validation.accuracyInfo.value;
+      tripPatch.last_reliable_speed_kmh = verifiedSpeed;
+      tripPatch.last_reliable_at = validation.recordedAtIso;
+      if (heading_deg !== undefined && heading_deg !== null && Number.isFinite(Number(heading_deg))) {
+        tripPatch.last_reliable_heading_deg = Number(heading_deg);
+      }
+
+      if (tripData.trip_type === 'morning' && tripData.route_status === 'ready' && Array.isArray(tripData.route_geometry) && tripData.route_geometry.length >= 2) {
+        const match = matchPointToRoute(tripData.route_geometry, {
+          lat,
+          lng: lon,
+          prevProgressM: tripData.route_progress_m || 0,
+          prevSegmentIndex: tripData.route_segment_index || 0,
+          headingDeg: heading_deg ?? tripData.last_reliable_heading_deg,
+          accuracyM: validation.accuracyInfo.value,
+          timeDeltaSec: validation.timeDeltaSec
+        }, gpsCfg);
+
+        const dev = evaluateDeviation(match, tripData, Date.now(), gpsCfg);
+        tripPatch.deviation_count = dev.deviationCount;
+        tripPatch.deviation_detected_at = dev.deviationDetectedAt;
+
+        if (match.matched) {
+          tripPatch.route_progress_m = match.progressM;
+          tripPatch.route_progress_fraction = match.progressFraction;
+          tripPatch.route_segment_index = match.segmentIndex;
+          tripPatch.route_updated_at = nowIso;
+          routeUpdate = {
+            matched: true,
+            progress_m: match.progressM,
+            progress_fraction: match.progressFraction,
+            segment_index: match.segmentIndex,
+            distance_from_route_m: match.distanceFromRouteM,
+            remaining_route_geometry: buildRemainingRoute(tripData.route_geometry, match.segmentIndex, match.projectedPoint),
+            deviation_detected: dev.deviationDetected,
+            should_reroute: dev.shouldReroute
+          };
+        } else {
+          routeUpdate = {
+            matched: false,
+            reason: match.rejectedReason,
+            progress_m: tripData.route_progress_m || 0,
+            progress_fraction: tripData.route_progress_fraction || 0,
+            distance_from_route_m: match.distanceFromRouteM ?? null,
+            deviation_detected: dev.deviationDetected,
+            should_reroute: dev.shouldReroute
+          };
+        }
+      }
+    }
+
+    if (Object.keys(tripPatch).length > 0) {
+      await supabase
+        .from('trips')
+        .update(tripPatch)
+        .eq('id', trip_id)
+        .eq('institution_id', req.user.institution_id);
+    }
+
+    // 6. Hot table overwrite (only overwrite live coords when accurate or no prior reliable position exists)
+    const shouldUpdateLiveCoords = validation.reliableForRoute || !existingLoc || validation.accuracyInfo.tier !== 'very_poor';
     let data, error;
+    const locPayload = {
+      trip_id,
+      institution_id: req.user.institution_id,
+      source_role: 'driver',
+      source_user_id: driver_id,
+      speed_kmh: verifiedSpeed,
+      accuracy_m: validation.accuracyInfo.value,
+      accuracy_tier: validation.accuracyInfo.tier,
+      client_seq: validation.clientSeq,
+      recorded_at: validation.recordedAtIso,
+      updated_at: nowIso
+    };
+    if (shouldUpdateLiveCoords) {
+      locPayload.latitude = lat;
+      locPayload.longitude = lon;
+      if (heading_deg !== undefined && heading_deg !== null && Number.isFinite(Number(heading_deg))) {
+        locPayload.heading_deg = Number(heading_deg);
+      }
+    }
+
     if (existingLoc) {
-      ({ data, error } = await supabase.from('current_bus_locations').update({
-        trip_id,
-        institution_id: req.user.institution_id,
-        source_role: 'driver',
-        source_user_id: driver_id,
-        latitude: lat,
-        longitude: lon,
-        speed_kmh: verifiedSpeed,
-        updated_at: new Date().toISOString()
-      })
+      ({ data, error } = await supabase.from('current_bus_locations').update(locPayload)
         .eq('bus_id', bus_id)
         .select());
     } else {
       ({ data, error } = await supabase.from('current_bus_locations').insert({
-        trip_id,
         bus_id,
-        institution_id: req.user.institution_id,
-        source_role: 'driver',
-        source_user_id: driver_id,
         latitude: lat,
         longitude: lon,
-        speed_kmh: verifiedSpeed,
-        updated_at: new Date().toISOString()
+        ...locPayload
       }).select());
     }
 
@@ -1940,7 +2508,13 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
 
-    res.json({ success: true, data: data[0] });
+    res.json({
+      success: true,
+      data: data && data[0] ? data[0] : null,
+      accuracy_tier: validation.accuracyInfo.tier,
+      reliable_for_route: validation.reliableForRoute,
+      route_update: routeUpdate
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -4274,5 +4848,6 @@ module.exports = {
   verifyTOTP,
   base32Encode,
   base32Decode,
-  setSupabaseClient: (client) => { supabase = client; }
+  setSupabaseClient: (client) => { supabase = client; },
+  setRoutingAdapter: (adapter) => { routingAdapter = adapter || defaultRoutingAdapter; }
 };

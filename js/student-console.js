@@ -37,9 +37,9 @@ const HEARTBEAT_INTERVAL_MS = 20000; // 20s — must be < VIEWER_TTL_MS (60s) on
  * Triggers backend ETA polling if not already running for this bus.
  */
 async function registerAsViewer() {
-    // In afternoon/evening (>= 12 PM), bus travels away from college — destination ETA is disabled
-    if (new Date().getHours() >= 12) {
-        console.log('[SharedETA] Afternoon/evening (>=12 PM) — destination ETA polling disabled');
+    // Phase 8: Use explicit trip_type (never rely on hardcoded 12:00 PM clock check)
+    if (currentTripType === 'evening') {
+        console.log('[SharedETA] Evening trip — destination ETA polling disabled');
         return;
     }
 
@@ -297,16 +297,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Render initial location immediately on map and cards
     processNewLocation(initialLat, initialLon, initialSpeed);
 
+    // Hydrate saved road route & progress for morning trips (never mutates or clears on GPS loss)
+    if (isTripActive && activeTripId) {
+        await syncActiveTripRoute();
+    }
+
     // 6. Subscribe to Realtime Updates
     subscribeToLiveUpdates();
 
     // 7. Auto-detect student position for personal stop AI ETA
-    // This is now handled by checkLocationSharingPrompt() and watchPosition
-
     if (isTripActive) {
         checkLocationSharingPrompt();
     }
 });
+
+async function syncActiveTripRoute() {
+    if (!activeTripId) return;
+    const instId = _getActiveInstitutionId();
+    if (!instId) return;
+    try {
+        const res = await fetch(`${BACKEND_URL}/api/public/trip/${encodeURIComponent(activeTripId)}/route?institution_id=${encodeURIComponent(instId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.success) return;
+        if (data.trip_type === 'evening') {
+            if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
+            return;
+        }
+        if (data.trip_type === 'morning' && Array.isArray(data.full_route_geometry) && data.full_route_geometry.length >= 2) {
+            if (typeof updateTripRouteLine === 'function') {
+                updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, data.full_route_geometry);
+            }
+        }
+    } catch (e) {
+        // Keep previously drawn route intact during temporary network loss
+        console.warn('[RouteSync] Preserving existing route on network error:', e.message);
+    }
+}
 
 function _getActiveInstitutionId() {
     try {
@@ -414,7 +441,20 @@ function subscribeToLiveUpdates() {
                     }
                 }
             }
-        } catch(e) {}
+            if (activeTripId && currentTripType === 'morning') {
+                syncActiveTripRoute();
+            }
+        } catch(e) {
+            // Internet disconnection: preserve last reliable marker & route and clearly show Connection lost
+            if (activeTripId) {
+                const statusText = document.getElementById('trip-status-text');
+                if (statusText) {
+                    const ts = lastGPSTime ? new Date(lastGPSTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+                    statusText.textContent = ts ? `Connection lost — Last updated ${ts}` : 'Connection lost — Preserving last known route';
+                    statusText.style.color = '#d97706';
+                }
+            }
+        }
 
         // 3. Check for app crash / forced close (no GPS for 90s)
         if (lastGPSTime > 0) {
@@ -437,7 +477,8 @@ function handleDriverOffline() {
         statusBar.classList.add('visible'); // MAKE VISIBLE
         statusBar.style.background = 'rgba(239, 68, 68, 0.1)';
         statusBar.style.border = '1px solid rgba(239, 68, 68, 0.2)';
-        statusText.textContent = 'Driver Offline — Last known location';
+        const ts = lastGPSTime ? new Date(lastGPSTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        statusText.textContent = ts ? `Location unavailable — Last updated ${ts}` : 'Location unavailable — Last known location';
         statusText.style.color = '#ef4444';
         if (statusDot) {
             statusDot.style.background = '#ef4444';
@@ -454,6 +495,7 @@ function handleDriverOffline() {
 
 function handleTripEnded() {
     if (deadReckonTimer) clearInterval(deadReckonTimer);
+    if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
 
     lastEndedTripId = activeTripId;
     if (busId && activeTripId) {

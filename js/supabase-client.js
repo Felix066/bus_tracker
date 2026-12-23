@@ -30,28 +30,43 @@ if (typeof supabase !== 'undefined') {
 // SECURE LOCATION SUBMISSION
 // ============================================================================
 
-async function submitLocationSecure(latitude, longitude, speed_kmh, trip_id, bus_id, source_role, source_user_id) {
+async function submitLocationSecure(latitude, longitude, speed_kmh, trip_id, bus_id, source_role, source_user_id, extra = {}) {
   try {
     const token = JSON.parse(localStorage.getItem('driverSession'))?.token;
+    const bodyPayload = {
+      latitude,
+      longitude,
+      speed_kmh,
+      trip_id,
+      bus_id,
+      source_role,
+      source_user_id
+    };
+    if (extra && typeof extra === 'object') {
+      if (extra.accuracy !== undefined && extra.accuracy !== null) bodyPayload.accuracy = extra.accuracy;
+      if (extra.heading_deg !== undefined && extra.heading_deg !== null) bodyPayload.heading_deg = extra.heading_deg;
+      if (extra.client_seq !== undefined && extra.client_seq !== null) bodyPayload.client_seq = extra.client_seq;
+      if (extra.recorded_at) bodyPayload.recorded_at = extra.recorded_at;
+    }
     const response = await fetch(`${BACKEND_URL}/api/location/submit`, {
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}` 
       },
-      body: JSON.stringify({
-        latitude,
-        longitude,
-        speed_kmh,
-        trip_id,
-        bus_id,
-        source_role,
-        source_user_id
-      })
+      body: JSON.stringify(bodyPayload)
     });
     const result = await response.json();
-    if (!result.success) throw new Error(result.error);
-    return { success: true, data: result.data };
+    if (!result.success) throw new Error(result.error || 'Location rejected');
+    return {
+      success: true,
+      data: result.data,
+      ignored: Boolean(result.ignored),
+      reason: result.reason || null,
+      accuracy_tier: result.accuracy_tier || null,
+      reliable_for_route: result.reliable_for_route ?? null,
+      route_update: result.route_update || null
+    };
   } catch (error) {
     console.error('❌ Location submission failed:', error);
     return { success: false, error: error.message };
