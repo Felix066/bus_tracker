@@ -116,6 +116,9 @@ function switchTab(tabId, btnEl) {
   if (tabId === 'institution') {
     loadInstitutionData();
   }
+  if (tabId === 'data-ai' && typeof loadDataAiTab === 'function') {
+    loadDataAiTab();
+  }
 }
 
 // --- USER MANAGEMENT DATA ---

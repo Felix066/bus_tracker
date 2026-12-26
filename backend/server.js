@@ -20,6 +20,8 @@ const ETACache = require('./src/eta/ETACache');
 const { getGpsConfig, classifyAccuracy, validateGpsFix } = require('./src/routing/gpsConfig');
 const { matchPointToRoute, buildRemainingRoute, evaluateDeviation } = require('./src/routing/routeGeometry');
 const { defaultRoutingAdapter } = require('./src/routing/RoutingAdapter');
+const { computeTripAnalyticsRecord } = require('./src/ai/institutionAiService');
+const { createMultiInstitutionRouter } = require('./src/platform/multiInstitutionRoutes');
 
 let routingAdapter = defaultRoutingAdapter;
 const tripStartLocks = new Map();
@@ -1542,6 +1544,22 @@ app.post('/api/trip/end', requireRole(['driver']), async (req, res) => {
     if (error) return res.status(500).json({ error: error.message });
 
     const updatedTrip = data && data[0];
+    if (updatedTrip && req.user.institution_id) {
+      // Non-blocking ML-ready trip_analytics snapshot (survives safe GPS deletion)
+      try {
+        const [gpsHistRes, arrRes] = await Promise.all([
+          supabase.from('gps_tracking_history').select('*').eq('institution_id', req.user.institution_id).eq('trip_id', trip_id),
+          supabase.from('stop_arrivals').select('*').eq('trip_id', trip_id)
+        ]);
+        const analyticsRecord = computeTripAnalyticsRecord({
+          institutionId: req.user.institution_id,
+          trip: updatedTrip,
+          gpsPoints: gpsHistRes.data || [],
+          stopArrivals: arrRes.data || []
+        });
+        await supabase.from('trip_analytics').upsert(analyticsRecord, { onConflict: 'institution_id,trip_id' });
+      } catch (e) {}
+    }
     if (tripData?.bus_id) {
       const busNum = String(tripData.bus_id).replace(/\D/g, '');
       const searchId = busNum ? `Bus ${busNum}` : tripData.bus_id;
@@ -2605,6 +2623,29 @@ app.post('/api/location/submit', requireRole(['driver']), async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
 
+    // Non-blocking append to institution-isolated gps_tracking_history (safe before migration)
+    if (req.user.institution_id) {
+      try {
+        await supabase.from('gps_tracking_history').insert({
+          institution_id: req.user.institution_id,
+          trip_id,
+          bus_id,
+          driver_id,
+          latitude: lat,
+          longitude: lon,
+          speed_kmh: verifiedSpeed,
+          accuracy_m: validation.accuracyInfo.value,
+          accuracy_tier: validation.accuracyInfo.tier,
+          heading_deg: (heading_deg !== undefined && heading_deg !== null && Number.isFinite(Number(heading_deg))) ? Number(heading_deg) : null,
+          client_seq: validation.clientSeq,
+          is_reliable: validation.reliableForRoute,
+          is_anomaly: validation.accuracyInfo.tier === 'very_poor',
+          anomaly_reason: validation.accuracyInfo.tier === 'very_poor' ? 'very_poor_accuracy' : null,
+          recorded_at: validation.recordedAtIso
+        });
+      } catch (e) {}
+    }
+
     res.json({
       success: true,
       data: data && data[0] ? data[0] : null,
@@ -2831,15 +2872,31 @@ app.put('/api/admin/sos-alerts/:bus_id/resolve', requireRole(['admin']), async (
 app.post('/api/trip/stop-arrival', requireRole(['driver']), async (req, res) => {
   try {
     const { trip_id, stop_name, stop_index } = req.body;
+    const driver_id = req.user.user_id;
+    const instId = req.user.institution_id;
+
+    // Verify trip ownership & institution boundary before recording stop arrival
+    const { data: tripRow } = await supabase
+      .from('trips')
+      .select('id, institution_id, driver_id')
+      .eq('id', trip_id)
+      .maybeSingle();
+    if (!tripRow || tripRow.driver_id !== driver_id || (instId && tripRow.institution_id && tripRow.institution_id !== instId)) {
+      return res.status(403).json({ error: 'Forbidden: Not your active trip.' });
+    }
 
     // Check if exists
-    const { data: existing } = await supabase.from('stop_arrivals').select('id').eq('trip_id', trip_id).eq('stop_index', stop_index).single();
+    const { data: existing } = await supabase.from('stop_arrivals').select('id').eq('trip_id', trip_id).eq('stop_index', stop_index).maybeSingle();
     if (existing) {
       return res.json({ success: true, message: 'Already recorded' });
     }
 
     const { data, error } = await supabase.from('stop_arrivals').insert({
-      trip_id, stop_name, stop_index
+      trip_id,
+      institution_id: instId || tripRow.institution_id || null,
+      stop_name,
+      stop_index,
+      arrived_at: new Date().toISOString()
     }).select();
     if (error) return res.status(500).json({ error: error.message });
     res.json({ success: true, data });
@@ -4914,6 +4971,14 @@ app.post('/api/institution/drivers/pin', requireRole(['admin']), platformLimiter
     res.status(500).json({ error: err.message });
   }
 });
+
+// Mount multi-institution Data Management, Export, Safe Deletion, AI & Platform Health routes
+app.use(createMultiInstitutionRouter({
+  getSupabase: () => supabase,
+  requireRole,
+  requireSuperAdmin,
+  logPlatformAudit
+}));
 
 // Expose utilities on app.locals for test suite verification
 app.locals.generateAccessCode = generateAccessCode;
