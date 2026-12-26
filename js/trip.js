@@ -23,6 +23,11 @@ let gpsFlushTimer = null;
 let gpsRetryBackoffMs = 3000;
 let isFlushingPendingGps = false;
 let isStartingTrip = false;
+let isGeneratingRoute = false;
+let isRerouting = false;
+let currentRouteStatus = 'not_applicable';
+let currentFullRouteGeometry = null;
+let routeGenRetryAfterMs = 0;
 
 function nextClientSeq(tripId) {
     if (!tripId) return 1;
@@ -34,16 +39,106 @@ function nextClientSeq(tripId) {
     return seq;
 }
 
-function getAutoShiftType() {
+function isReliableFixForRoute(accuracy) {
+    return typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0 && accuracy <= 30;
+}
+
+function showRouteStatusHint(text, isWarning = false) {
+    let pill = document.getElementById('wimb-route-status-pill');
+    if (!pill) {
+        pill = document.createElement('div');
+        pill.id = 'wimb-route-status-pill';
+        pill.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9998;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:700;font-family:Inter,sans-serif;box-shadow:0 4px 16px rgba(15,23,42,0.18);pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis;';
+        document.body.appendChild(pill);
+    }
+    pill.textContent = text;
+    pill.style.background = isWarning ? '#fef3c7' : '#eff6ff';
+    pill.style.color = isWarning ? '#92400e' : '#1d4ed8';
+    pill.style.border = isWarning ? '1px solid #fcd34d' : '1px solid #93c5fd';
+    pill.style.display = 'block';
+}
+
+function hideRouteStatusHint() {
+    const pill = document.getElementById('wimb-route-status-pill');
+    if (pill) pill.style.display = 'none';
+}
+
+async function maybeGenerateMorningRoute(tripId, lat, lon, accuracy, recordedAtIso) {
+    if (!tripId || currentTripType !== 'morning') return;
+    if (currentRouteStatus === 'ready' || isGeneratingRoute) return;
+    if (Date.now() < routeGenRetryAfterMs) return;
+    if (!isReliableFixForRoute(accuracy)) {
+        const accText = Number.isFinite(accuracy) ? `${Math.round(accuracy)}m` : 'unknown';
+        showRouteStatusHint(`Waiting for GPS ≤ 30m to draw route (got ${accText})`, true);
+        console.log(`[RouteGen] Waiting for reliable GPS <= 30m (got ${accText})`);
+        return;
+    }
+
+    const token = JSON.parse(localStorage.getItem('driverSession') || '{}')?.token;
+    if (!token || !navigator.onLine) return;
+
+    isGeneratingRoute = true;
+    showRouteStatusHint('Generating road route...', false);
     try {
-        const istHour = Number(new Intl.DateTimeFormat('en-US', {
-            timeZone: 'Asia/Kolkata',
-            hour: 'numeric',
-            hour12: false
-        }).format(new Date())) % 24;
-        return istHour < 12 ? 'morning' : 'evening';
+        const res = await fetch(`${BACKEND_URL}/api/trip/${encodeURIComponent(tripId)}/route/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ latitude: lat, longitude: lon, accuracy, recorded_at: recordedAtIso })
+        });
+        const data = await res.json();
+        if (res.ok && data.success && data.route_status === 'ready') {
+            currentRouteStatus = 'ready';
+            currentFullRouteGeometry = data.full_route_geometry || null;
+            if (typeof updateTripRouteLine === 'function') {
+                updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, currentFullRouteGeometry);
+            }
+            showRouteStatusHint('Road route active', false);
+            setTimeout(hideRouteStatusHint, 3500);
+        } else if (data && data.skipped) {
+            currentRouteStatus = 'not_applicable';
+            hideRouteStatusHint();
+        } else {
+            // Routing failure must NOT stop ordinary GPS tracking — retry later with backoff
+            currentRouteStatus = (data && data.route_status) || 'failed';
+            routeGenRetryAfterMs = Date.now() + 30000;
+            showRouteStatusHint(`Route unavailable: ${(data && data.error) || 'retrying'}`, true);
+            console.warn('[RouteGen] Failed (GPS tracking continues):', data && data.error);
+        }
+    } catch (err) {
+        currentRouteStatus = 'failed';
+        routeGenRetryAfterMs = Date.now() + 30000;
+        showRouteStatusHint('Route network error — GPS continues', true);
+        console.warn('[RouteGen] Network error (GPS tracking continues):', err.message);
+    } finally {
+        isGeneratingRoute = false;
+    }
+}
+
+async function maybeTriggerReroute(tripId, lat, lon, accuracy) {
+    if (!tripId || currentTripType !== 'morning' || isRerouting || !navigator.onLine) return;
+    if (!isReliableFixForRoute(accuracy)) return;
+    const token = JSON.parse(localStorage.getItem('driverSession') || '{}')?.token;
+    if (!token) return;
+    isRerouting = true;
+    try {
+        const res = await fetch(`${BACKEND_URL}/api/trip/${encodeURIComponent(tripId)}/route/reroute`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ latitude: lat, longitude: lon, accuracy })
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (data.success && data.full_route_geometry) {
+                currentFullRouteGeometry = data.full_route_geometry;
+                if (typeof updateTripRouteLine === 'function') {
+                    updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, currentFullRouteGeometry);
+                }
+            }
+        }
     } catch (e) {
-        return new Date().getHours() < 12 ? 'morning' : 'evening';
+        console.warn('[Reroute] Skipped:', e.message);
+    } finally {
+        isRerouting = false;
     }
 }
 
@@ -114,6 +209,19 @@ const MIN_DISTANCE_METERS = 1;
 const MAX_SAVE_INTERVAL_MS = 2500;
 const MIN_COMPUTED_MOVEMENT = 1; // meters
 
+function getAutoShiftType() {
+    try {
+        const istHour = Number(new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Kolkata',
+            hour: 'numeric',
+            hour12: false
+        }).format(new Date())) % 24;
+        return istHour < 12 ? 'morning' : 'evening';
+    } catch (e) {
+        return new Date().getHours() < 12 ? 'morning' : 'evening';
+    }
+}
+
 async function startTrip() {
     if (isStartingTrip) return; // Prevent duplicate requests on repeated taps
     const driver = JSON.parse(localStorage.getItem('driverSession'));
@@ -141,7 +249,7 @@ async function startTrip() {
         res = await fetch(`${BACKEND_URL}/api/trip/start`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ bus_id: busId, trip_type: tripType })
+            body: JSON.stringify({ bus_id: busId })
         });
     } catch (netErr) {
         alert('Failed to start trip due to network error.');
@@ -168,6 +276,15 @@ async function startTrip() {
 
     activeTripId = trip.id;
     currentTripType = trip.trip_type || tripType;
+    currentRouteStatus = trip.route_status || (currentTripType === 'morning' ? 'pending_gps' : 'not_applicable');
+    currentFullRouteGeometry = Array.isArray(trip.route_geometry) ? trip.route_geometry : null;
+    routeGenRetryAfterMs = 0;
+
+    if (currentTripType === 'evening' && typeof clearTripRouteLine === 'function') {
+        clearTripRouteLine();
+    } else if (currentTripType === 'morning' && currentFullRouteGeometry && typeof updateTripRouteLine === 'function') {
+        updateTripRouteLine(trip.remaining_route_geometry || currentFullRouteGeometry, currentFullRouteGeometry);
+    }
 
     startDriverGPS(trip.id, busId, currentTripType);
     startTripTimer();
@@ -316,6 +433,12 @@ function saveLocationBackground(tripId, busId, lat, lon, speed, meta = {}) {
       .then(result => {
           if (result && result.success) {
               gpsRetryBackoffMs = 3000;
+              if (result.route_update && result.route_update.matched && result.route_update.remaining_route_geometry && typeof updateTripRouteLine === 'function') {
+                  updateTripRouteLine(result.route_update.remaining_route_geometry, currentFullRouteGeometry);
+              }
+              if (result.route_update && result.route_update.should_reroute) {
+                  maybeTriggerReroute(tripId, lat, lon, extra.accuracy);
+              }
               flushPendingLocationUpdates();
           } else {
               console.warn('Location submission failed, queueing for retry:', result && result.error);
@@ -367,6 +490,11 @@ async function recordStopArrival(tripId, stopName, stopIndex) {
 async function processNewDriverLocation(tripId, busId, smoothedLat, smoothedLon, meta = {}) {
     const roundedLat = roundCoord(smoothedLat);
     const roundedLon = roundCoord(smoothedLon);
+
+    // Trigger decoupled morning road route generation once a reliable initial GPS fix arrives
+    if (currentTripType === 'morning' && currentRouteStatus !== 'ready') {
+        maybeGenerateMorningRoute(tripId, roundedLat, roundedLon, meta.accuracy, meta.recorded_at);
+    }
 
     // 1. Save driver location — following load control
     if (shouldSaveLocation(roundedLat, roundedLon)) {
@@ -768,6 +896,10 @@ async function endTrip() {
     localStorage.removeItem('activeTripType');
     if (tripId) localStorage.removeItem(`wimb_trip_seq_${tripId}`);
     localStorage.removeItem(PENDING_GPS_STORAGE_KEY);
+    currentRouteStatus = 'not_applicable';
+    currentFullRouteGeometry = null;
+    hideRouteStatusHint();
+    if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
     if (gpsFlushTimer) {
         clearTimeout(gpsFlushTimer);
         gpsFlushTimer = null;
@@ -817,6 +949,14 @@ async function recoverActiveTrip() {
 
     activeTripId       = trip.id;
     currentTripType    = trip.trip_type;
+    currentRouteStatus = trip.route_status || (trip.trip_type === 'morning' ? 'pending_gps' : 'not_applicable');
+    currentFullRouteGeometry = Array.isArray(trip.route_geometry) ? trip.route_geometry : null;
+
+    if (trip.trip_type === 'morning' && currentFullRouteGeometry && typeof updateTripRouteLine === 'function') {
+        updateTripRouteLine(trip.remaining_route_geometry || currentFullRouteGeometry, currentFullRouteGeometry);
+    } else if (trip.trip_type === 'evening' && typeof clearTripRouteLine === 'function') {
+        clearTripRouteLine();
+    }
     
     // Point 8 — Forward only stop progression — stop index must never decrease
     const recoveredIndex = trip.current_stop_index || 0;

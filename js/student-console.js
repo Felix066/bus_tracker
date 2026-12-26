@@ -6,6 +6,11 @@ let busId = null;
 
 let lastLocationUpdatedAt = 0;
 let lastEndedTripId = null;
+let cachedRouteTripId = null;
+let cachedRouteVersion = 0;
+let cachedFullRouteGeometry = null;
+let cachedRouteSegmentIndex = -1;
+let cachedRouteUpdatedAt = null;
 try {
     const sp = new URLSearchParams(window.location.search);
     const rawBusParam = sp.get('bus') || sp.get('busId') || '';
@@ -42,9 +47,9 @@ const HEARTBEAT_INTERVAL_MS = 20000; // 20s — must be < VIEWER_TTL_MS (60s) on
  * Triggers backend ETA polling if not already running for this bus.
  */
 async function registerAsViewer() {
-    // In afternoon/evening (>= 12 PM), bus travels away from college — destination ETA is disabled
-    if (new Date().getHours() >= 12) {
-        console.log('[SharedETA] Afternoon/evening (>=12 PM) — destination ETA polling disabled');
+    // Phase 8: Use explicit trip_type (never rely on hardcoded 12:00 PM clock check)
+    if (currentTripType === 'evening') {
+        console.log('[SharedETA] Evening trip — destination ETA polling disabled');
         return;
     }
 
@@ -126,7 +131,7 @@ function startETAHeartbeat(token) {
  * ALL students watching the same bus share ONE ETA calculation.
  */
 function subscribeToETAChannel() {
-    if (new Date().getHours() >= 12) return;
+    if (currentTripType !== 'morning') return;
     if (!busId || !window.supabase) return;
     if (etaRealtimeChannel) supabase.removeChannel(etaRealtimeChannel);
 
@@ -135,7 +140,7 @@ function subscribeToETAChannel() {
     etaRealtimeChannel = supabase
         .channel(channelName)
         .on('broadcast', { event: 'eta_update' }, ({ payload }) => {
-            if (new Date().getHours() >= 12) return;
+            if (currentTripType !== 'morning') return;
             if (typeof RoadETA !== 'undefined') {
                 // Get current smoothed speed for local ETA computation if needed
                 const lastSpeed = typeof lastGPSSpeedKmh !== 'undefined' ? lastGPSSpeedKmh : 0;
@@ -231,8 +236,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     activeTripId = trip.id;
     currentTripType = trip.trip_type;
     const isTripActive = trip.status === 'active';
+    if (typeof RoadETA !== 'undefined' && typeof RoadETA.setTripType === 'function') {
+        RoadETA.setTripType(currentTripType);
+    }
 
-    const isAfternoon = new Date().getHours() >= 12 || currentTripType === 'evening' || currentTripType === 'afternoon';
+    const isAfternoon = currentTripType === 'evening' || currentTripType === 'afternoon';
     const destSection = document.getElementById('dest-eta-section');
     if (destSection) {
         if (isAfternoon) {
@@ -242,8 +250,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    // Subscribe to shared ETA only for active morning trips
-    if (isTripActive && !isAfternoon) {
+    // Subscribe to shared ETA only for active morning trips (after trip_type is verified)
+    if (isTripActive && currentTripType === 'morning') {
         subscribeToETAChannel();
         registerAsViewer(); // non-blocking — updates arrive via Realtime
     }
@@ -304,6 +312,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Render initial location immediately on map and cards
     processNewLocation(initialLat, initialLon, initialSpeed);
 
+    // Hydrate saved road route & progress for morning trips (never mutates or clears on GPS loss)
+    if (isTripActive && activeTripId) {
+        await syncActiveTripRoute();
+    }
+
     // 6. Subscribe to Realtime Updates
     subscribeToLiveUpdates();
 
@@ -312,6 +325,76 @@ document.addEventListener('DOMContentLoaded', async () => {
         checkLocationSharingPrompt();
     }
 });
+
+function _sliceRemainingRouteLocal(fullCoords, segmentIndex, anchor) {
+    if (!Array.isArray(fullCoords) || fullCoords.length < 2) return [];
+    const safeIdx = Math.max(0, Math.min(fullCoords.length - 2, Number(segmentIndex) || 0));
+    const startPt = (Array.isArray(anchor) && anchor.length >= 2 && Number.isFinite(Number(anchor[0])) && Number.isFinite(Number(anchor[1])))
+        ? [Number(anchor[0]), Number(anchor[1])]
+        : fullCoords[safeIdx];
+    return [startPt, ...fullCoords.slice(safeIdx + 1)];
+}
+
+async function syncActiveTripRoute() {
+    if (!activeTripId) return;
+    const instId = _getActiveInstitutionId();
+    if (!instId) return;
+    try {
+        const hasCache = cachedRouteTripId === activeTripId && Array.isArray(cachedFullRouteGeometry) && cachedFullRouteGeometry.length >= 2 && cachedRouteVersion > 0;
+        const params = [`institution_id=${encodeURIComponent(instId)}`];
+        if (hasCache) {
+            params.push('client_slice=1');
+            params.push(`known_version=${encodeURIComponent(cachedRouteVersion)}`);
+        }
+        const res = await fetch(`${BACKEND_URL}/api/public/trip/${encodeURIComponent(activeTripId)}/route?${params.join('&')}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.success) return;
+        if (data.trip_type === 'evening') {
+            cachedRouteTripId = null;
+            cachedRouteVersion = 0;
+            cachedFullRouteGeometry = null;
+            cachedRouteSegmentIndex = -1;
+            cachedRouteUpdatedAt = null;
+            if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
+            return;
+        }
+        if (data.trip_type !== 'morning' || data.route_status !== 'ready') return;
+
+        if (data.unchanged_full && hasCache) {
+            const segIdx = Number(data.route_segment_index) || 0;
+            const updAt = data.route_updated_at || null;
+            // Skip redundant polyline redraws when nothing moved
+            if (segIdx === cachedRouteSegmentIndex && updAt === cachedRouteUpdatedAt) {
+                return;
+            }
+            cachedRouteSegmentIndex = segIdx;
+            cachedRouteUpdatedAt = updAt;
+            const anchor = (Number.isFinite(Number(data.last_reliable_lat)) && Number.isFinite(Number(data.last_reliable_lng)))
+                ? [Number(data.last_reliable_lat), Number(data.last_reliable_lng)]
+                : null;
+            const remainingLocal = _sliceRemainingRouteLocal(cachedFullRouteGeometry, segIdx, anchor);
+            if (remainingLocal.length >= 2 && typeof updateTripRouteLine === 'function') {
+                updateTripRouteLine(remainingLocal, null);
+            }
+            return;
+        }
+
+        if (Array.isArray(data.full_route_geometry) && data.full_route_geometry.length >= 2) {
+            cachedRouteTripId = activeTripId;
+            cachedRouteVersion = Number(data.route_version) || 1;
+            cachedFullRouteGeometry = data.full_route_geometry;
+            cachedRouteSegmentIndex = Number(data.route_segment_index) || 0;
+            cachedRouteUpdatedAt = data.route_updated_at || null;
+            if (typeof updateTripRouteLine === 'function') {
+                updateTripRouteLine(data.remaining_route_geometry || data.full_route_geometry, cachedFullRouteGeometry);
+            }
+        }
+    } catch (e) {
+        // Keep previously drawn route intact during temporary network loss
+        console.warn('[RouteSync] Preserving existing route on network error:', e.message);
+    }
+}
 
 function _getActiveInstitutionId() {
     try {
@@ -424,13 +507,16 @@ function subscribeToLiveUpdates() {
                     }
                 }
             }
+            if (activeTripId && currentTripType === 'morning') {
+                syncActiveTripRoute();
+            }
         } catch(e) {
-            // Internet disconnection: preserve last reliable marker and clearly show Connection lost
+            // Internet disconnection: preserve last reliable marker & route and clearly show Connection lost
             if (activeTripId) {
                 const statusText = document.getElementById('trip-status-text');
                 if (statusText) {
                     const ts = lastGPSTime ? new Date(lastGPSTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-                    statusText.textContent = ts ? `Connection lost — Last updated ${ts}` : 'Connection lost — Last known location';
+                    statusText.textContent = ts ? `Connection lost — Last updated ${ts}` : 'Connection lost — Preserving last known route';
                     statusText.style.color = '#d97706';
                 }
             }
@@ -475,6 +561,12 @@ function handleDriverOffline() {
 
 function handleTripEnded() {
     if (deadReckonTimer) clearInterval(deadReckonTimer);
+    if (typeof clearTripRouteLine === 'function') clearTripRouteLine();
+    cachedRouteTripId = null;
+    cachedRouteVersion = 0;
+    cachedFullRouteGeometry = null;
+    cachedRouteSegmentIndex = -1;
+    cachedRouteUpdatedAt = null;
 
     lastEndedTripId = activeTripId;
     if (busId && activeTripId) {

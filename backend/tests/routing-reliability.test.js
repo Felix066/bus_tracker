@@ -683,7 +683,10 @@ function requestJson(serverUrl, method, urlPath, body = null, headers = {}) {
       assert.strictEqual(roadEtaJs.includes('new Date().getHours() >= 12'), false, 'road-eta.js must not use hardcoded 12 PM clock checks');
 
       const drvHtml = fs.readFileSync(path.join(rootDir, 'driver-dashboard.html'), 'utf8');
-      assert.strictEqual(drvHtml.includes('id="trip-select"'), true, 'driver-dashboard.html must provide Morning/Evening selector');
+      assert.strictEqual(drvHtml.includes('id="trip-select"'), false, 'driver-dashboard.html must NOT have manual Morning/Evening selector');
+
+      const tripJs = fs.readFileSync(path.join(rootDir, 'js/trip.js'), 'utf8');
+      assert.strictEqual(tripJs.includes('function getAutoShiftType()'), true, 'js/trip.js must determine shift automatically');
     });
   } finally {
     setRoutingAdapter(null);

@@ -403,16 +403,7 @@
       .sc-bus-badge { font-size: 12px; padding: 3px 10px; }
     }
 
-    /* Destination card is strictly hidden in afternoon/evening (>= 12 PM) */
-    html.is-afternoon #dest-eta-section {
-      display: none !important;
-    }
   </style>
-  <script>
-    if (new Date().getHours() >= 12) {
-      document.documentElement.classList.add('is-afternoon');
-    }
-  </script>
 </head>
 <body>
 
@@ -576,15 +567,15 @@
   <script src="js/supabase-client.js?v=7"></script>
   <script src="js/haversine.js"></script>
   <script src="js/routes.js"></script>
-  <script src="js/map.js?v=17"></script>
+  <script src="js/map.js?v=18"></script>
   <script src="js/location.js"></script>
   <script src="js/gps.js"></script>
   <script src="js/timer.js"></script>
   <script src="js/auth.js?v=3"></script>
   <script src="js/session-protection.js"></script>
-  <script src="js/road-eta.js?v=5"></script>
+  <script src="js/road-eta.js?v=6"></script>
 
-  <script src="js/student-console.js?v=6"></script>
+  <script src="js/student-console.js?v=7"></script>
 
   <script>
     protectRoute('student');
