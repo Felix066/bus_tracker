@@ -84,13 +84,13 @@ BEGIN
     END IF;
 END $$;
 
--- 4. Routes table (institution-isolated)
+-- 4. Routes table (institution-isolated; safely upgrades legacy table if present)
 CREATE TABLE IF NOT EXISTS public.routes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    institution_id UUID NOT NULL REFERENCES public.institutions(id) ON DELETE CASCADE,
+    institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE,
     bus_id TEXT,
     route_code TEXT,
-    route_name TEXT NOT NULL,
+    route_name TEXT NOT NULL DEFAULT 'Unnamed Route',
     trip_direction TEXT NOT NULL DEFAULT 'morning' CHECK (trip_direction IN ('morning', 'evening', 'bidirectional')),
     origin_name TEXT,
     origin_lat DOUBLE PRECISION CHECK (origin_lat IS NULL OR (origin_lat >= -90 AND origin_lat <= 90)),
@@ -102,17 +102,83 @@ CREATE TABLE IF NOT EXISTS public.routes (
     geometry_json JSONB,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'archived')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT routes_institution_id_pair_unique UNIQUE (institution_id, id)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_routes_institution ON public.routes(institution_id);
-CREATE INDEX IF NOT EXISTS idx_routes_inst_bus ON public.routes(institution_id, bus_id);
+DO $$
+DECLARE
+    v_default_inst_id UUID := 'e1d4b680-1a2c-4f8a-9e3b-5a7c2d1e0f9b';
+BEGIN
+    -- Upgrade pre-existing legacy public.routes table if missing columns
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'institution_id') THEN
+        ALTER TABLE public.routes ADD COLUMN institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'bus_id') THEN
+        ALTER TABLE public.routes ADD COLUMN bus_id TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'route_code') THEN
+        ALTER TABLE public.routes ADD COLUMN route_code TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'route_name') THEN
+        ALTER TABLE public.routes ADD COLUMN route_name TEXT NOT NULL DEFAULT 'Unnamed Route';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'trip_direction') THEN
+        ALTER TABLE public.routes ADD COLUMN trip_direction TEXT NOT NULL DEFAULT 'morning';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'origin_name') THEN
+        ALTER TABLE public.routes ADD COLUMN origin_name TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'origin_lat') THEN
+        ALTER TABLE public.routes ADD COLUMN origin_lat DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'origin_lng') THEN
+        ALTER TABLE public.routes ADD COLUMN origin_lng DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'destination_name') THEN
+        ALTER TABLE public.routes ADD COLUMN destination_name TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'dest_lat') THEN
+        ALTER TABLE public.routes ADD COLUMN dest_lat DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'dest_lng') THEN
+        ALTER TABLE public.routes ADD COLUMN dest_lng DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'distance_m') THEN
+        ALTER TABLE public.routes ADD COLUMN distance_m DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'geometry_json') THEN
+        ALTER TABLE public.routes ADD COLUMN geometry_json JSONB;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'status') THEN
+        ALTER TABLE public.routes ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'routes' AND column_name = 'updated_at') THEN
+        ALTER TABLE public.routes ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+    END IF;
+
+    -- Backfill any legacy rows with NULL institution_id if default institution exists
+    IF EXISTS (SELECT 1 FROM public.institutions WHERE id = v_default_inst_id) THEN
+        EXECUTE format('UPDATE public.routes SET institution_id = %L WHERE institution_id IS NULL', v_default_inst_id);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'routes_institution_id_pair_unique' AND conrelid = 'public.routes'::regclass
+    ) THEN
+        BEGIN
+            ALTER TABLE public.routes ADD CONSTRAINT routes_institution_id_pair_unique UNIQUE (institution_id, id);
+        EXCEPTION WHEN others THEN
+            RAISE NOTICE 'Skipped routes_institution_id_pair_unique: %', SQLERRM;
+        END;
+    END IF;
+
+    CREATE INDEX IF NOT EXISTS idx_routes_institution ON public.routes(institution_id);
+    CREATE INDEX IF NOT EXISTS idx_routes_inst_bus ON public.routes(institution_id, bus_id);
+END $$;
 
 -- 5. Route Stops table (composite FK prevents referencing another institution's route)
 CREATE TABLE IF NOT EXISTS public.route_stops (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    institution_id UUID NOT NULL REFERENCES public.institutions(id) ON DELETE CASCADE,
+    institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE,
     route_id UUID NOT NULL,
     stop_name TEXT NOT NULL,
     stop_order INTEGER NOT NULL CHECK (stop_order >= 0),
@@ -121,13 +187,70 @@ CREATE TABLE IF NOT EXISTS public.route_stops (
     scheduled_time TEXT,
     geofence_radius_m DOUBLE PRECISION NOT NULL DEFAULT 60 CHECK (geofence_radius_m > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT route_stops_route_tenant_fk
-        FOREIGN KEY (institution_id, route_id) REFERENCES public.routes(institution_id, id) ON DELETE CASCADE,
-    CONSTRAINT route_stops_order_unique UNIQUE (institution_id, route_id, stop_order)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_route_stops_inst_route ON public.route_stops(institution_id, route_id, stop_order);
+DO $$
+DECLARE
+    v_default_inst_id UUID := 'e1d4b680-1a2c-4f8a-9e3b-5a7c2d1e0f9b';
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'institution_id') THEN
+        ALTER TABLE public.route_stops ADD COLUMN institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'route_id') THEN
+        ALTER TABLE public.route_stops ADD COLUMN route_id UUID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'stop_name') THEN
+        ALTER TABLE public.route_stops ADD COLUMN stop_name TEXT NOT NULL DEFAULT 'Stop';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'stop_order') THEN
+        ALTER TABLE public.route_stops ADD COLUMN stop_order INTEGER NOT NULL DEFAULT 0;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'latitude') THEN
+        ALTER TABLE public.route_stops ADD COLUMN latitude DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'longitude') THEN
+        ALTER TABLE public.route_stops ADD COLUMN longitude DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'scheduled_time') THEN
+        ALTER TABLE public.route_stops ADD COLUMN scheduled_time TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'geofence_radius_m') THEN
+        ALTER TABLE public.route_stops ADD COLUMN geofence_radius_m DOUBLE PRECISION NOT NULL DEFAULT 60;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'route_stops' AND column_name = 'updated_at') THEN
+        ALTER TABLE public.route_stops ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM public.institutions WHERE id = v_default_inst_id) THEN
+        EXECUTE format('UPDATE public.route_stops SET institution_id = %L WHERE institution_id IS NULL', v_default_inst_id);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'route_stops_route_tenant_fk' AND conrelid = 'public.route_stops'::regclass
+    ) THEN
+        BEGIN
+            ALTER TABLE public.route_stops
+                ADD CONSTRAINT route_stops_route_tenant_fk
+                FOREIGN KEY (institution_id, route_id) REFERENCES public.routes(institution_id, id) ON DELETE CASCADE;
+        EXCEPTION WHEN others THEN
+            RAISE NOTICE 'Skipped route_stops_route_tenant_fk: %', SQLERRM;
+        END;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'route_stops_order_unique' AND conrelid = 'public.route_stops'::regclass
+    ) THEN
+        BEGIN
+            ALTER TABLE public.route_stops
+                ADD CONSTRAINT route_stops_order_unique UNIQUE (institution_id, route_id, stop_order);
+        EXCEPTION WHEN others THEN
+            RAISE NOTICE 'Skipped route_stops_order_unique: %', SQLERRM;
+        END;
+    END IF;
+
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_route_stops_inst_route ON public.route_stops(institution_id, route_id, stop_order)';
+END $$;
 
 -- 6. Ensure stop_arrivals has institution_id & optional route_id / stop_id / scheduled_time
 DO $$
@@ -148,12 +271,14 @@ BEGIN
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'stop_arrivals' AND column_name = 'delay_minutes') THEN
             ALTER TABLE public.stop_arrivals ADD COLUMN delay_minutes DOUBLE PRECISION;
         END IF;
-        -- Backfill institution_id from trips for legacy rows
-        UPDATE public.stop_arrivals sa
-        SET institution_id = t.institution_id
-        FROM public.trips t
-        WHERE sa.trip_id = t.id AND sa.institution_id IS NULL AND t.institution_id IS NOT NULL;
-        CREATE INDEX IF NOT EXISTS idx_stop_arrivals_inst_trip ON public.stop_arrivals(institution_id, trip_id);
+        -- Dynamic SQL avoids compile-time 42703 if institution_id was just added above
+        EXECUTE $sql$
+            UPDATE public.stop_arrivals sa
+            SET institution_id = t.institution_id
+            FROM public.trips t
+            WHERE sa.trip_id = t.id AND sa.institution_id IS NULL AND t.institution_id IS NOT NULL
+        $sql$;
+        EXECUTE 'CREATE INDEX IF NOT EXISTS idx_stop_arrivals_inst_trip ON public.stop_arrivals(institution_id, trip_id)';
     END IF;
 END $$;
 
@@ -432,6 +557,10 @@ DECLARE
     ];
 BEGIN
     FOREACH v_tbl IN ARRAY v_tenant_tables LOOP
+        -- Guarantee institution_id exists even if a legacy table was present beforehand
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = v_tbl AND column_name = 'institution_id') THEN
+            EXECUTE format('ALTER TABLE public.%I ADD COLUMN institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE', v_tbl);
+        END IF;
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', v_tbl);
         EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', v_tbl || '_tenant_isolation', v_tbl);
         EXECUTE format(
