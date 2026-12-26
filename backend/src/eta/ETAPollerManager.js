@@ -105,26 +105,9 @@ function getBusState(busId, institutionId = null) {
   return busState.get(key);
 }
 
-/**
- * Determine whether a bus is currently on an explicit morning trip.
- * Replaces hardcoded 12:00 PM clock checks so delayed morning trips keep ETA
- * and evening trips never poll destination ETA regardless of time of day.
- */
-async function isBusOnMorningTrip(busId, institutionId = null) {
-  if (!supabase || !busId) return false;
-  try {
-    let query = supabase
-      .from('trips')
-      .select('trip_type')
-      .eq('bus_id', busId)
-      .eq('status', 'active');
-    if (institutionId) query = query.eq('institution_id', institutionId);
-    const { data, error } = await query.order('started_at', { ascending: false }).limit(1);
-    if (error || !data || data.length === 0) return false;
-    return data[0].trip_type === 'morning';
-  } catch (e) {
-    return false;
-  }
+function getISTHour() {
+  const istDateStr = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
+  return new Date(istDateStr).getHours();
 }
 
 /**
@@ -145,7 +128,13 @@ function onViewerJoin(busId, institutionId = null) {
     console.log(`[ETA_VIEWER_JOIN] bus=${busId} count=${state.viewerCount}`);
   }
 
-  // Start the poller if it's not already running (pollBus gates on explicit trip_type === 'morning')
+  // System-determined shift: after 12:00 PM IST, college destination ETA is disabled
+  if (getISTHour() >= 12) {
+    console.log(`[ETAPollerManager] Afternoon/evening in IST (${getISTHour()}:00) — poller not started for ${busId}`);
+    return;
+  }
+
+  // Start the poller if it's not already running
   if (state.pollerStatus === 'INACTIVE' || state.pollerStatus === 'GRACE') {
     startPoller(busId, institutionId);
   }
@@ -223,9 +212,8 @@ async function pollBus(busId, institutionId = null) {
   if (!supabase) return;
   const cacheKey = makeScopeKey(busId, institutionId);
 
-  // 0. Check explicit trip_type (morning only — no hardcoded 12:00 PM check)
-  const isMorning = await isBusOnMorningTrip(busId, institutionId);
-  if (!isMorning) {
+  // Automatic system-determined shift (IST): after 12:00 PM, destination ETA is disabled
+  if (getISTHour() >= 12) {
     return;
   }
 
@@ -417,4 +405,4 @@ function getMonitoringData(institutionId = null) {
   return buses;
 }
 
-module.exports = { init, onViewerJoin, onViewerLeave, setDestination, getDestination, makeScopeKey, isBusOnMorningTrip, getMonitoringData, getBusState };
+module.exports = { init, onViewerJoin, onViewerLeave, setDestination, getDestination, makeScopeKey, getISTHour, getMonitoringData, getBusState };

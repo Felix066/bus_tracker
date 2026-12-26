@@ -33,10 +33,6 @@
     </div>
 
     <div id="top-bus-indicator" style="background: #0f172a; color: white; padding: 6px 14px; border-radius: 20px; font-weight: 700; font-size: 14px; display: none; align-items: center; gap: 6px; box-shadow: 0 4px 10px rgba(15, 23, 42, 0.3);"><i class="fas fa-bus"></i> <span id="top-bus-text"></span></div>
-    <select id="trip-select" class="trip-select" aria-label="Trip type">
-      <option value="morning">Morning (to College)</option>
-      <option value="evening">Evening (Return)</option>
-    </select>
     <button class="start-btn" id="start-btn" onclick="startTrip()">Start Trip</button>
     <button class="logout-btn" onclick="driverLogout()" style="margin-left: 10px; background: #2a2a2a; border: 1px solid #444; color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;"><i class="fas fa-sign-out-alt"></i> Logout</button>
   </nav>
@@ -309,10 +305,10 @@
   <script src="js/haversine.js"></script>
   <script src="js/kalman.js"></script>
   <script src="js/routes.js"></script>
-  <script src="js/map.js?v=16"></script>
+  <script src="js/map.js?v=17"></script>
   <script src="js/location.js"></script>
   <script src="js/timer.js"></script>
-  <script src="js/trip.js?v=4"></script>
+  <script src="js/trip.js?v=5"></script>
   <script src="js/sync.js?v=5"></script>
   <script src="js/driver-auth.js?v=5"></script>
   <script src="js/session-protection.js"></script>
@@ -369,8 +365,9 @@
       initChat(driver.assignedBus || driver.busId, 'driver');
     }
 
-    // Init map defaults
-    const defaultType = 'morning';
+    // Init map defaults (shift determined automatically by system in IST)
+    const istHourInit = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(new Date())) % 24;
+    const defaultType = istHourInit < 12 ? 'morning' : 'evening';
     initMap(defaultType);
     
     // Get immediate location so the map isn't empty before starting the trip

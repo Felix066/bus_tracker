@@ -384,57 +384,6 @@ function markStopVisited(index) {
   });
 }
 
-let tripFullRouteLine = null;
-let tripRemainingRouteLine = null;
-
-/**
- * Draw/update saved road route geometry on Leaflet using normalized [[lat, lng], ...] pairs.
- * Keeps original full route separate (faint dashed guide) from the remaining active route.
- * Never mutates input arrays and never clears on temporary GPS/network errors.
- */
-function updateTripRouteLine(remainingCoords, fullCoords) {
-  if (!map || typeof L === 'undefined') return;
-  if (Array.isArray(fullCoords) && fullCoords.length >= 2) {
-    const safeFull = fullCoords.map((p) => [Number(p[0]), Number(p[1])]);
-    if (tripFullRouteLine) {
-      tripFullRouteLine.setLatLngs(safeFull);
-    } else {
-      tripFullRouteLine = L.polyline(safeFull, {
-        color: '#94a3b8',
-        weight: 4,
-        opacity: 0.45,
-        dashArray: '6, 8'
-      }).addTo(map);
-    }
-  }
-  if (Array.isArray(remainingCoords) && remainingCoords.length >= 2) {
-    const safeRem = remainingCoords.map((p) => [Number(p[0]), Number(p[1])]);
-    if (tripRemainingRouteLine) {
-      tripRemainingRouteLine.setLatLngs(safeRem);
-    } else {
-      tripRemainingRouteLine = L.polyline(safeRem, {
-        color: '#2563EB',
-        weight: 5,
-        opacity: 0.9
-      }).addTo(map);
-    }
-    if (typeof tripRemainingRouteLine.bringToFront === 'function') {
-      tripRemainingRouteLine.bringToFront();
-    }
-  }
-}
-
-function clearTripRouteLine() {
-  if (map && tripRemainingRouteLine) {
-    try { map.removeLayer(tripRemainingRouteLine); } catch (e) {}
-  }
-  if (map && tripFullRouteLine) {
-    try { map.removeLayer(tripFullRouteLine); } catch (e) {}
-  }
-  tripRemainingRouteLine = null;
-  tripFullRouteLine = null;
-}
-
 function removeBusMarker() {
   if (activeMarkerAnimFrame !== null) {
     cancelAnimationFrame(activeMarkerAnimFrame);
@@ -455,8 +404,6 @@ window.initMap = initMap;
 window.updateBusMarker = updateBusMarker;
 window.removeBusMarker = removeBusMarker;
 window.recenterOnBus = recenterOnBus;
-window.updateTripRouteLine = updateTripRouteLine;
-window.clearTripRouteLine = clearTripRouteLine;
 window.markStopVisited = markStopVisited;
 window.setMaxReachedStopIndex = setMaxReachedStopIndex;
 window.cacheCurrentLocation = cacheCurrentLocation;

@@ -32,18 +32,9 @@ window.RoadETA = (function () {
   // STATE
   // =========================================================================
   let destination = null;           // { name, latitude, longitude }
-  let currentTripType = null;       // 'morning' | 'evening' | null
   let lastSharedETA = null;         // Last payload received from Realtime broadcast
   let lastSharedETATime = 0;        // Timestamp when lastSharedETA was received
   let lastBusStatus = 'Offline';
-
-  function setTripType(tripType) {
-    currentTripType = tripType ? String(tripType).toLowerCase() : null;
-  }
-
-  function isNonMorningTrip() {
-    return currentTripType === 'evening' || currentTripType === 'afternoon';
-  }
 
   const STALE_FALLBACK_MS = 90000; // If no Realtime ETA in 90s, switch to haversine fallback
 
@@ -491,8 +482,9 @@ window.RoadETA = (function () {
   // NO API call is made here — this just renders what the backend computed.
   // =========================================================================
   function applySharedETA(payload, smoothedSpeed, avgSpeed) {
+    const isAfternoon = new Date().getHours() >= 12;
     const destSection = document.getElementById('dest-eta-section');
-    if (isNonMorningTrip()) {
+    if (isAfternoon) {
       if (destSection) destSection.style.display = 'none';
       return;
     }
@@ -542,8 +534,9 @@ window.RoadETA = (function () {
   // Uses local haversine to give a rough estimate without any API call.
   // =========================================================================
   function applyFallback(busLat, busLon, smoothedSpeed, avgSpeed) {
+    const isAfternoon = new Date().getHours() >= 12;
     const destSection = document.getElementById('dest-eta-section');
-    if (isNonMorningTrip()) {
+    if (isAfternoon) {
       if (destSection) destSection.style.display = 'none';
       return;
     }
@@ -628,9 +621,10 @@ window.RoadETA = (function () {
         }
     }
 
-    // ── Destination ETA: explicit trip_type === 'morning' (no hardcoded 12 PM check) ──
+    // ── Destination ETA: ONLY in the morning (before 12:00 PM) ───────────
+    const isAfternoon = new Date().getHours() >= 12;
     const destSection = document.getElementById('dest-eta-section');
-    if (isNonMorningTrip()) {
+    if (isAfternoon) {
       if (destSection) destSection.style.display = 'none';
     } else {
       if (destSection) destSection.style.display = 'block';
@@ -694,7 +688,6 @@ window.RoadETA = (function () {
   // =========================================================================
   return {
     init: loadDestination,
-    setTripType,
     update: updateDisplay,         // called on every GPS update for speed/status/proximity
     applySharedETA,                // called by Realtime ETA listener
     applyFallback,                 // called when Realtime ETA is stale
