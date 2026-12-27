@@ -1,6 +1,6 @@
-# 🚌 BusTrack
+# 🚌 Where Is My Bus (WIMB)
 
-## Smart College Transportation Management Platform
+## Multi-Institution College Transportation Management Platform
 
 > A production-oriented real-time transportation management system designed to improve campus mobility through live GPS tracking, secure authentication, route intelligence, and centralized fleet monitoring.
 
@@ -48,6 +48,12 @@ Unlike traditional GPS demonstrations, BusTrack incorporates location filtering,
 
 ✅ Super Admin Portal with TOTP 2FA & Audit Logging
 
+✅ Super Admin Data & AI Center (Per-Institution Isolated Datasets & ETA Models)
+
+✅ Ephemeral ECDH (P-256) + AES-256-GCM Encrypted Dataset Transfers
+
+✅ Dynamic OSRM Road Route Lines & Smooth Glide Marker Animation
+
 ---
 
 # 🎯 Problem Statement
@@ -88,15 +94,26 @@ BusTrack solves these challenges through a scalable cloud-based solution providi
 
 ---
 
-## 🛡️ Admin Dashboard
+## 🛡️ Institutional Admin Dashboard
 
-* Transportation management panel
-* Driver management
-* Bus assignment controls
-* Live route supervision
-* Active trip monitoring
-* User administration
-* Operational visibility
+* Transportation management panel (mobile & desktop responsive)
+* Driver & bus management with composite tenant isolation
+* Live online fleet monitoring
+* Trip history & destination configuration
+* Institutional PIN & staff credential management
+
+---
+
+## 👑 Platform Super Admin Console
+
+* Isolated login route (`/super-admin-login.html`, hidden from common login page)
+* Multi-institution registration, activation, access code rotation & PIN management
+* RFC 6238 TOTP Two-Factor Authentication & platform audit logs
+* **Data & AI Center** (strictly Super Admin only, per institution — never mixed across colleges):
+  * CSV, Excel (`.xlsx`), and AI Training Dataset (`.zip`) exports with manifest
+  * Automatic **ECDH P-256 + HKDF-SHA-256 + AES-256-GCM** end-to-end encryption in transit (auto-decrypted in the verified Super Admin browser; optional `.enc` passphrase archive mode via API)
+  * Institution-specific ETA/delay model calibration & transport report generation
+  * Backup-verified safe historical GPS cleanup (preserves active trips, summaries & analytics)
 
 ---
 
@@ -106,12 +123,12 @@ The core functionality of BusTrack revolves around efficient and reliable vehicl
 
 ### Tracking Technologies
 
-* GPS Integration
-* Supabase Realtime
-* WebSocket Synchronization
-* Live Coordinate Updates
-* Route Mapping
-* Location Optimization
+* GPS Integration (3-second update cadence matching student polling)
+* Sequence-validated (`client_seq`) live row updates preventing stale overwrites
+* Dynamic OSRM road route lines (morning shift auto-detected via IST time)
+* Server-cached Nominatim reverse geocoding (24 h cache, ≤ 1 req/sec global gate)
+* Smooth `requestAnimationFrame` bus marker gliding & movement-gated camera follow
+* Supabase Realtime & offline GPS queue resilience
 
 ### Location Accuracy Enhancement
 
@@ -143,10 +160,50 @@ Security and strict institution isolation are core design pillars ([Terms & Priv
 ### Data Security
 
 * Strict Supabase Row Level Security (RLS) Partitioned by `institution_id`
+* Super Admin–Only RLS (`jwt_is_super_admin()`) on AI, Analytics, Export & Deletion Tables
+* Ephemeral ECDH (P-256) + HKDF-SHA-256 + AES-256-GCM End-to-End Encrypted Dataset Transfers
 * Bcrypt & HMAC-SHA-256 Credential Hashing
-* API Rate Limiting & Helmet CSP / Security Headers
+* API Rate Limiting, Helmet CSP & Security Headers
 
 These measures ensure users only access resources relevant to their assigned role.
+
+---
+
+# 🔐 Privacy Policy & Data Protection
+
+*Effective Date: December 27, 2026 — Full legal page: [privacy-policy.html](privacy-policy.html)*
+
+### 1. Information We Collect
+* **Account & Role Identifiers:** Name and verified email for Google Sign-In campus users; institution-scoped usernames and encrypted session metadata for drivers and institutional administrators.
+* **Live Telemetry (Active Trips Only):** GPS latitude, longitude, speed, heading, accuracy tier, and periodic heartbeats transmitted while a driver's trip is active. Offline queued points are cleared when a trip ends.
+* **Safety & Operational Records:** Emergency SOS alerts, dispatch chat messages (text and voice notes) between drivers and campus admins, and administrative audit logs.
+
+### 2. How Data Is Used
+Data is used strictly to operate real-time campus bus tracking, compute road-network ETAs and trip analytics, support driver–admin safety dispatch, and enforce multi-tenant auditing. **We never sell personal data or use student/staff telemetry for advertising.**
+
+### 3. Security, Encryption & Multi-Tenant Isolation
+* **Transport & Credentials:** All traffic runs over HTTPS/TLS. Institution Access Codes and Institutional PINs are stored as keyed HMAC-SHA-256 digests and adaptive `bcrypt` hashes — never in plaintext in the database or browser storage.
+* **Strict Tenant Isolation:** All records are partitioned by `institution_id` with backend authorization checks and PostgreSQL Row Level Security (RLS).
+* **Super Admin Data & AI Isolation:** Historical GPS logs, trip analytics, AI models, predictions, and exports are restricted strictly to authenticated Platform Super Admins via `jwt_is_super_admin()` RLS policies. Institution datasets are **never combined** across colleges by default.
+* **Encrypted Exports:** Super Admin dataset downloads are automatically encrypted in transit using ephemeral **ECDH (P-256) + HKDF-SHA-256 + AES-256-GCM** and decrypted strictly inside the verified Super Admin browser session. Optional offline `.enc` archival backups use passphrase-based AES-256-GCM.
+
+### 4. Third-Party Infrastructure
+* **Supabase** (PostgreSQL & Realtime)
+* **Render** (Application hosting)
+* **Google Identity Services** (Campus OAuth sign-in)
+* **OpenStreetMap / CartoDB** (Map tiles)
+* **OSRM** (Rate-limited road route geometry & ETA)
+* **Nominatim** (Cached server-side reverse geocoding)
+
+Each provider receives only the minimum technical data needed to perform its function.
+
+### 5. Data Retention, Safe Deletion & User Rights
+* Active trip telemetry and SOS/chat messages are retained only as required for campus transport operations and review.
+* Historical completed-trip GPS rows may be cleaned up by Platform Super Admins only after a verified backup export and explicit confirmation; active trips, completed trip summaries, and trip analytics remain preserved.
+* Users may revoke browser storage or device location permissions at any time, or contact their Institutional Administrator to request modification or deletion of their campus account records.
+
+### 6. Real-Time GPS & Background Tracking Notice
+ETA metrics and live map markers depend on mobile GPS signals, cellular coverage, and road routing data. In web browser / PWA environments, tracking continues across supported tab switches and window minimization with offline queueing; locking the screen, closing the tab/PWA, or OS force-stop halts browser JavaScript execution unless a native Android background service is installed.
 
 ---
 

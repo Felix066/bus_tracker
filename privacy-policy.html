@@ -189,7 +189,7 @@
       <div class="doc-header">
         <div class="badge-row">
           <span class="doc-badge">Official Legal Notice</span>
-          <span class="last-updated">Effective Date: December 12, 2026</span>
+          <span class="last-updated">Effective Date: December 27, 2026</span>
         </div>
         <h1>Terms &amp; Conditions and Privacy Policy</h1>
         <p style="margin-bottom: 0; color: #475569;">These Terms &amp; Conditions and Privacy Policy govern access to and use of the <strong>Where Is My Bus (WIMB)</strong> multi-institution fleet tracking platform across Student, Parent, Faculty, Driver, and Institutional Administrator portals.</p>
@@ -250,13 +250,15 @@
         <ul>
           <li><strong>Transport &amp; Credential Security:</strong> All traffic is encrypted via HTTPS/TLS. Institution Access Codes and Institutional PINs are protected using keyed HMAC-SHA-256 digests and adaptive <code>bcrypt</code> hashing; plaintext PINs and access codes are never stored in the database or browser local storage.</li>
           <li><strong>Strict Tenant Partitioning:</strong> Database records are scoped by <code>institution_id</code> and enforced via backend authorization checks plus PostgreSQL Row Level Security (RLS) policies so one institution cannot read or modify another institution&rsquo;s fleet, staff, or rider data.</li>
+          <li><strong>Super Admin Data &amp; AI Governance:</strong> Historical GPS analytics, AI ETA calibration models, transport reports, and dataset exports are restricted strictly to authenticated Platform Super Admins (enforced by server authorization and <code>jwt_is_super_admin()</code> RLS policies). Datasets are never mixed across institutions.</li>
+          <li><strong>End-to-End Encrypted Dataset Transfers:</strong> Super Admin dataset downloads use ephemeral ECDH (P-256) + HKDF-SHA-256 + AES-256-GCM encryption in transit and are auto-decrypted only in the verified Super Admin&rsquo;s browser session; optional offline archival exports use passphrase-based AES-256-GCM (<code>.enc</code>).</li>
         </ul>
 
         <h3>2.4 Third-Party Infrastructure Providers</h3>
-        <p>The platform uses Supabase (PostgreSQL &amp; Realtime messaging), Render (application hosting), Google Identity Services (campus OAuth sign-in), OpenStreetMap / CartoDB map tiles, and OpenRouteService (server-side road ETA calculation). Each service receives only the minimum technical fields necessary to deliver functionality.</p>
+        <p>The platform uses Supabase (PostgreSQL &amp; Realtime messaging), Render (application hosting), Google Identity Services (campus OAuth sign-in), OpenStreetMap / CartoDB map tiles, OSRM (rate-limited road route geometry &amp; ETA calculation), and Nominatim (cached server-side reverse geocoding). Each service receives only the minimum technical fields necessary to deliver functionality.</p>
 
-        <h3>2.5 Data Retention &amp; User Rights</h3>
-        <p>Active trip telemetry and SOS/chat messages are retained only as required for campus transport operations and administrative review. You may revoke browser storage or device location permissions at any time, or contact your Institutional Administrator to request modification or deletion of your campus account records.</p>
+        <h3>2.5 Data Retention, Safe Cleanup &amp; User Rights</h3>
+        <p>Active trip telemetry and SOS/chat messages are retained only as required for campus transport operations and administrative review. Historical completed-trip GPS points may be removed by Platform Super Admins only after a verified backup export and explicit confirmation; active trips, trip summaries, and analytics remain preserved. You may revoke browser storage or device location permissions at any time, or contact your Institutional Administrator to request modification or deletion of your campus account records.</p>
       </section>
     </div>
   </div>
