@@ -24,7 +24,8 @@ const {
   toXlsxBuffer,
   createZipBuffer,
   buildDatasetManifest,
-  encryptBufferAes256Gcm
+  encryptBufferAes256Gcm,
+  encryptBufferEcdhP256
 } = require('./exportUtils');
 const {
   DEFAULT_MIN_TRAINING_SAMPLES,
@@ -89,18 +90,23 @@ function isUuid(val) {
   return typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 }
 
-function resolveEncryptionPassphrase(req) {
-  // Encryption is MANDATORY for all exported datasets (cannot be bypassed via query params).
+function resolveExportEncryption(req) {
+  // Encryption in transit is ALWAYS mandatory (cannot be bypassed via query params):
+  //   1) Ephemeral ECDH P-256 + AES-256-GCM via X-Client-Public-Key (auto-decrypted by verified Super Admin browser)
+  //   2) Passphrase AES-256-GCM (.enc archive) via X-Export-Passphrase or AI_EXPORT_ENCRYPTION_KEY
+  const clientPubKey = String(req.headers['x-client-public-key'] || '').trim();
+  if (clientPubKey) {
+    return { mode: 'ecdh', clientPubKey, error: null };
+  }
   const headerPass = String(req.headers['x-export-passphrase'] || '').trim();
   const secret = headerPass || String(process.env.AI_EXPORT_ENCRYPTION_KEY || '').trim();
-  if (secret.length < ENC_MIN_PASSPHRASE_LEN) {
-    return {
-      encrypt: true,
-      passphrase: null,
-      error: `Mandatory AES-256-GCM encryption requires a passphrase of at least ${ENC_MIN_PASSPHRASE_LEN} characters (via X-Export-Passphrase header or AI_EXPORT_ENCRYPTION_KEY).`
-    };
+  if (secret.length >= ENC_MIN_PASSPHRASE_LEN) {
+    return { mode: 'passphrase', passphrase: secret, error: null };
   }
-  return { encrypt: true, passphrase: secret, error: null };
+  return {
+    mode: null,
+    error: `Encrypted transport required: provide X-Client-Public-Key (ECDH P-256) or X-Export-Passphrase (min ${ENC_MIN_PASSPHRASE_LEN} chars).`
+  };
 }
 
 async function safeSelect(sb, table, cols, institutionId, { dateCol = null, dateFrom = null, dateTo = null, limit = 50000 } = {}) {
@@ -345,7 +351,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         return res.status(400).json({ error: "Format must be 'csv' or 'xlsx'." });
       }
 
-      const encOpts = resolveEncryptionPassphrase(req);
+      const encOpts = resolveExportEncryption(req);
       if (encOpts.error) return res.status(400).json({ error: encOpts.error });
 
       const inst = await getInstitutionOr404(sb, instId);
@@ -359,7 +365,26 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       const rawBuffer = format === 'xlsx'
         ? toXlsxBuffer(dataset, rows, cols)
         : Buffer.from(toCsv(rows, cols), 'utf8');
-      const outBuffer = encOpts.encrypt ? encryptBufferAes256Gcm(rawBuffer, encOpts.passphrase) : rawBuffer;
+
+      let outBuffer;
+      let encAlg;
+      let serverPubHeader = null;
+      let isEncFile = false;
+      if (encOpts.mode === 'ecdh') {
+        try {
+          const e2e = encryptBufferEcdhP256(rawBuffer, encOpts.clientPubKey);
+          outBuffer = e2e.envelope;
+          encAlg = e2e.algorithm;
+          serverPubHeader = e2e.serverPublicKeyBase64;
+        } catch (e) {
+          return res.status(400).json({ error: e.message });
+        }
+      } else {
+        outBuffer = encryptBufferAes256Gcm(rawBuffer, encOpts.passphrase);
+        encAlg = 'AES-256-GCM';
+        isEncFile = true;
+      }
+
       const checksum = sha256Hex(outBuffer);
       const datasetVersion = `v-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
 
@@ -374,8 +399,8 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
           date_to: dateTo,
           row_counts_json: {
             [dataset]: rows.length,
-            encrypted: encOpts.encrypt,
-            encryption_alg: encOpts.encrypt ? 'AES-256-GCM' : null
+            encrypted: true,
+            encryption_alg: encAlg
           },
           checksum_sha256: checksum,
           dataset_version: datasetVersion,
@@ -385,15 +410,14 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       } catch (e) {}
 
       const slug = (inst.institution_code || instId.slice(0, 8)).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-      const filename = `${slug}_${dataset}.${format}${encOpts.encrypt ? '.enc' : ''}`;
-      res.setHeader('Content-Type', encOpts.encrypt
-        ? 'application/octet-stream'
-        : (format === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv; charset=utf-8'));
+      const filename = `${slug}_${dataset}.${format}${isEncFile ? '.enc' : ''}`;
+      res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('X-Export-Checksum', checksum);
-      if (encOpts.encrypt) res.setHeader('X-Export-Encrypted', 'AES-256-GCM');
+      res.setHeader('X-Export-Encrypted', encAlg);
+      if (serverPubHeader) res.setHeader('X-Server-Public-Key', serverPubHeader);
       if (exportLogId) res.setHeader('X-Export-Log-Id', exportLogId);
-      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, X-Export-Encrypted, Content-Disposition');
+      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, X-Export-Encrypted, X-Server-Public-Key, Content-Disposition');
       res.send(outBuffer);
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -406,7 +430,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       const instId = req.params.id;
       if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
 
-      const encOpts = resolveEncryptionPassphrase(req);
+      const encOpts = resolveExportEncryption(req);
       if (encOpts.error) return res.status(400).json({ error: encOpts.error });
 
       const inst = await getInstitutionOr404(sb, instId);
@@ -427,8 +451,9 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       const datasets = { trips, gps_tracking_history, trip_analytics, routes, route_stops, stop_arrivals };
       const datasetVersion = `v-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
       const manifest = buildDatasetManifest({ institution: inst, dateFrom, dateTo, datasets, datasetVersion });
-      manifest.encrypted = encOpts.encrypt;
-      manifest.encryption_alg = encOpts.encrypt ? 'AES-256-GCM' : null;
+      const encAlg = encOpts.mode === 'ecdh' ? 'ECDH-P256-AES-256-GCM' : 'AES-256-GCM';
+      manifest.encrypted = true;
+      manifest.encryption_alg = encAlg;
 
       const rawZip = createZipBuffer([
         { name: 'trips.csv', content: toCsv(trips, DATASET_COLUMNS.trips) },
@@ -440,7 +465,22 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         { name: 'dataset_manifest.json', content: JSON.stringify(manifest, null, 2) }
       ]);
 
-      const outBuf = encOpts.encrypt ? encryptBufferAes256Gcm(rawZip, encOpts.passphrase) : rawZip;
+      let outBuf;
+      let serverPubHeader = null;
+      let isEncFile = false;
+      if (encOpts.mode === 'ecdh') {
+        try {
+          const e2e = encryptBufferEcdhP256(rawZip, encOpts.clientPubKey);
+          outBuf = e2e.envelope;
+          serverPubHeader = e2e.serverPublicKeyBase64;
+        } catch (e) {
+          return res.status(400).json({ error: e.message });
+        }
+      } else {
+        outBuf = encryptBufferAes256Gcm(rawZip, encOpts.passphrase);
+        isEncFile = true;
+      }
+
       const checksum = sha256Hex(outBuf);
       let exportLogId = null;
       try {
@@ -453,8 +493,8 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
           date_to: dateTo,
           row_counts_json: {
             ...manifest.counts,
-            encrypted: encOpts.encrypt,
-            encryption_alg: encOpts.encrypt ? 'AES-256-GCM' : null
+            encrypted: true,
+            encryption_alg: encAlg
           },
           checksum_sha256: checksum,
           dataset_version: datasetVersion,
@@ -466,19 +506,21 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       if (typeof logPlatformAudit === 'function') {
         await logPlatformAudit(req.superAdmin?.username || 'super_admin', 'super_admin', 'AI_DATASET_ZIP_EXPORTED', instId, {
           export_log_id: exportLogId,
-          encrypted: encOpts.encrypt,
+          encrypted: true,
+          encryption_alg: encAlg,
           counts: manifest.counts
         }, req);
       }
 
       const slug = (inst.institution_code || instId.slice(0, 8)).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-      const filename = `${slug}_ai_training_dataset.zip${encOpts.encrypt ? '.enc' : ''}`;
-      res.setHeader('Content-Type', encOpts.encrypt ? 'application/octet-stream' : 'application/zip');
+      const filename = `${slug}_ai_training_dataset.zip${isEncFile ? '.enc' : ''}`;
+      res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('X-Export-Checksum', checksum);
-      if (encOpts.encrypt) res.setHeader('X-Export-Encrypted', 'AES-256-GCM');
+      res.setHeader('X-Export-Encrypted', encAlg);
+      if (serverPubHeader) res.setHeader('X-Server-Public-Key', serverPubHeader);
       if (exportLogId) res.setHeader('X-Export-Log-Id', exportLogId);
-      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, X-Export-Encrypted, Content-Disposition');
+      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, X-Export-Encrypted, X-Server-Public-Key, Content-Disposition');
       res.send(outBuf);
     } catch (err) {
       res.status(500).json({ error: err.message });

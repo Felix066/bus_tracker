@@ -363,6 +363,47 @@ function decryptBufferAes256Gcm(encBuffer, passphrase) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
+const E2E_MAGIC = Buffer.from('WIMBE2E1', 'ascii'); // 8-byte ECDH+AES-GCM header
+const E2E_HKDF_INFO = Buffer.from('wimb-superadmin-export-e2e-v1', 'utf8');
+
+/**
+ * Encrypt a buffer for an authenticated Super Admin browser using ephemeral
+ * ECDH (P-256) + HKDF-SHA-256 + AES-256-GCM (forward-secret, zero passphrase).
+ * Envelope: [WIMBE2E1(8)][salt(16)][iv(12)][ciphertext][authTag(16)]
+ * (authTag is appended to ciphertext so browser Web Crypto subtle.decrypt reads it directly.)
+ */
+function encryptBufferEcdhP256(plainBuffer, clientPubSpkiBase64) {
+  const b64 = String(clientPubSpkiBase64 || '').trim();
+  if (!b64) throw new Error('Missing X-Client-Public-Key header.');
+  const clientPubDer = Buffer.from(b64, 'base64');
+  let clientPubKey;
+  try {
+    clientPubKey = crypto.createPublicKey({ key: clientPubDer, format: 'der', type: 'spki' });
+  } catch (e) {
+    throw new Error('Invalid X-Client-Public-Key (expected SPKI DER base64).');
+  }
+  if (clientPubKey.asymmetricKeyType !== 'ec' || clientPubKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('Client public key must use ECDH curve P-256 (prime256v1).');
+  }
+
+  const serverKeys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const sharedSecret = crypto.diffieHellman({ privateKey: serverKeys.privateKey, publicKey: clientPubKey });
+  const salt = crypto.randomBytes(ENC_SALT_LEN);
+  const iv = crypto.randomBytes(ENC_IV_LEN);
+  const aesKey = Buffer.from(crypto.hkdfSync('sha256', sharedSecret, salt, E2E_HKDF_INFO, 32));
+
+  const input = Buffer.isBuffer(plainBuffer) ? plainBuffer : Buffer.from(String(plainBuffer ?? ''), 'utf8');
+  const cipher = crypto.createCipheriv('aes-256-gcm', aesKey, iv);
+  const ciphertext = Buffer.concat([cipher.update(input), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  return {
+    envelope: Buffer.concat([E2E_MAGIC, salt, iv, ciphertext, authTag]),
+    serverPublicKeyBase64: serverKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+    algorithm: 'ECDH-P256-AES-256-GCM'
+  };
+}
+
 module.exports = {
   DATASET_SCHEMA_VERSION,
   ENC_MIN_PASSPHRASE_LEN,
@@ -373,5 +414,6 @@ module.exports = {
   parseZipBuffer,
   buildDatasetManifest,
   encryptBufferAes256Gcm,
-  decryptBufferAes256Gcm
+  decryptBufferAes256Gcm,
+  encryptBufferEcdhP256
 };

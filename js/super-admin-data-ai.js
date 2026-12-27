@@ -1,10 +1,14 @@
 // js/super-admin-data-ai.js
 // Super Admin Data Management & Institution AI Controller
-// Strictly isolated per selected institution UUID; supports optional AES-256-GCM
-// encryption for exported datasets (passphrase sent only via X-Export-Passphrase header).
+// End-to-end encrypted in transit using ephemeral ECDH (P-256) + HKDF-SHA-256 + AES-256-GCM:
+//   - Browser generates a non-extractable ephemeral key pair per download.
+//   - Only the public key is sent to the server alongside the Super Admin JWT.
+//   - The server encrypts the file with a fresh ephemeral key pair and returns it.
+//   - The browser automatically verifies & decrypts in memory — NO manual key typing needed.
 
 (function () {
-  const MIN_PASSPHRASE_LEN = 12;
+  const E2E_MAGIC = 'WIMBE2E1';
+  const E2E_HKDF_INFO = 'wimb-superadmin-export-e2e-v1';
   let lastBackupExportId = null;
 
   function getToken() {
@@ -13,6 +17,75 @@
 
   function authHeaders(extra) {
     return Object.assign({ Authorization: 'Bearer ' + getToken() }, extra || {});
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+
+  function base64ToBytes(b64) {
+    const binary = atob(b64);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  }
+
+  async function createEphemeralEcdhSession() {
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error('Secure Web Crypto API is unavailable in this browser context.');
+    }
+    const keyPair = await window.crypto.subtle.generateKey(
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      ['deriveBits']
+    );
+    const spki = new Uint8Array(await window.crypto.subtle.exportKey('spki', keyPair.publicKey));
+    return {
+      privateKey: keyPair.privateKey,
+      clientPubB64: bytesToBase64(spki)
+    };
+  }
+
+  async function decryptEcdhEnvelope(arrayBuffer, serverPubB64, clientPrivateKey) {
+    const data = new Uint8Array(arrayBuffer);
+    if (data.length < 52) throw new Error('Encrypted payload is truncated.');
+    let magic = '';
+    for (let i = 0; i < 8; i++) magic += String.fromCharCode(data[i]);
+    if (magic !== E2E_MAGIC) throw new Error('Unexpected encrypted envelope header.');
+
+    const salt = data.slice(8, 24);
+    const iv = data.slice(24, 36);
+    const ciphertextWithTag = data.slice(36);
+
+    const serverPubKey = await window.crypto.subtle.importKey(
+      'spki',
+      base64ToBytes(serverPubB64),
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      []
+    );
+    const sharedBits = await window.crypto.subtle.deriveBits(
+      { name: 'ECDH', public: serverPubKey },
+      clientPrivateKey,
+      256
+    );
+    const hkdfBase = await window.crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+    const aesKey = await window.crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt,
+        info: new TextEncoder().encode(E2E_HKDF_INFO)
+      },
+      hkdfBase,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+
+    return window.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ciphertextWithTag);
   }
 
   function showNotice(message, type) {
@@ -52,17 +125,6 @@
     if (fromVal) params.set('date_from', new Date(fromVal + 'T00:00:00.000Z').toISOString());
     if (toVal) params.set('date_to', new Date(toVal + 'T23:59:59.999Z').toISOString());
     return params;
-  }
-
-  function getEncryptionState() {
-    const passInput = document.getElementById('sa-dai-encrypt-pass');
-    const passphrase = passInput ? passInput.value : '';
-    if (passphrase.length < MIN_PASSPHRASE_LEN) {
-      showNotice(`Mandatory AES-256-GCM encryption requires a passphrase of at least ${MIN_PASSPHRASE_LEN} characters.`, 'error');
-      if (passInput) passInput.focus();
-      return { ok: false };
-    }
-    return { ok: true, enabled: true, passphrase };
   }
 
   function setText(id, val) {
@@ -218,49 +280,54 @@
     return filename;
   }
 
+  async function secureFetchAndDecrypt(url, fallbackName, mimeType) {
+    const e2e = await createEphemeralEcdhSession();
+    const res = await fetch(url, {
+      headers: authHeaders({ 'X-Client-Public-Key': e2e.clientPubB64 })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Encrypted export failed.');
+    }
+
+    const serverPubB64 = res.headers.get('X-Server-Public-Key');
+    const encAlg = res.headers.get('X-Export-Encrypted');
+    if (!serverPubB64 || encAlg !== 'ECDH-P256-AES-256-GCM') {
+      throw new Error('Server did not return an end-to-end encrypted envelope.');
+    }
+
+    const encryptedBuf = await res.arrayBuffer();
+    const plainBuf = await decryptEcdhEnvelope(encryptedBuf, serverPubB64, e2e.privateKey);
+    const blob = new Blob([plainBuf], { type: mimeType });
+    const filename = triggerBlobDownload(blob, fallbackName, res.headers.get('Content-Disposition'));
+    return {
+      filename,
+      exportLogId: res.headers.get('X-Export-Log-Id')
+    };
+  }
+
   async function downloadDatasetZip() {
     const instId = getSelectedInstitutionId();
     if (!instId) return showNotice('Please select an institution first.', 'error');
 
-    const enc = getEncryptionState();
-    if (!enc.ok) return;
-
     const params = getDateQueryParams();
-    if (enc.enabled) params.set('encrypted', '1');
     const qs = params.toString() ? '?' + params.toString() : '';
-
-    const headers = authHeaders(enc.enabled ? { 'X-Export-Passphrase': enc.passphrase } : {});
-    showNotice(enc.enabled ? 'Building AES-256-GCM encrypted AI dataset…' : 'Building AI dataset ZIP…', 'info');
+    showNotice('Securely transferring & auto-decrypting AI dataset…', 'info');
 
     try {
-      const res = await fetch(`/api/platform/institutions/${encodeURIComponent(instId)}/data/export-zip${qs}`, { headers });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        return showNotice(err.error || 'ZIP export failed.', 'error');
-      }
-
-      const exportId = res.headers.get('X-Export-Log-Id');
-      const isEnc = res.headers.get('X-Export-Encrypted') === 'AES-256-GCM';
-      if (exportId) {
-        lastBackupExportId = exportId;
+      const { filename, exportLogId } = await secureFetchAndDecrypt(
+        `/api/platform/institutions/${encodeURIComponent(instId)}/data/export-zip${qs}`,
+        'ai_training_dataset.zip',
+        'application/zip'
+      );
+      if (exportLogId) {
+        lastBackupExportId = exportLogId;
         const backupInput = document.getElementById('sa-dai-backup-id');
-        if (backupInput) backupInput.value = exportId;
+        if (backupInput) backupInput.value = exportLogId;
       }
-
-      const blob = await res.blob();
-      const name = triggerBlobDownload(
-        blob,
-        isEnc ? 'ai_training_dataset.zip.enc' : 'ai_training_dataset.zip',
-        res.headers.get('Content-Disposition')
-      );
-      showNotice(
-        isEnc
-          ? `Downloaded encrypted archive: ${name} (AES-256-GCM). Backup ID saved for cleanup.`
-          : `Downloaded: ${name}. Backup ID saved for cleanup.`,
-        'success'
-      );
+      showNotice(`Downloaded ${filename} (end-to-end encrypted in transit, auto-decrypted for Super Admin).`, 'success');
     } catch (e) {
-      showNotice('Network error while exporting dataset ZIP.', 'error');
+      showNotice(e.message || 'Could not download encrypted dataset ZIP.', 'error');
     }
   }
 
@@ -268,39 +335,27 @@
     const instId = getSelectedInstitutionId();
     if (!instId) return showNotice('Please select an institution first.', 'error');
 
-    const enc = getEncryptionState();
-    if (!enc.ok) return;
-
     const params = getDateQueryParams();
     params.set('format', format);
-    if (enc.enabled) params.set('encrypted', '1');
-    const headers = authHeaders(enc.enabled ? { 'X-Export-Passphrase': enc.passphrase } : {});
+    const mime = format === 'xlsx'
+      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      : 'text/csv; charset=utf-8';
 
-    showNotice(`Exporting ${dataset} (${format.toUpperCase()})…`, 'info');
+    showNotice(`Securely transferring ${dataset} (${format.toUpperCase()})…`, 'info');
     try {
-      const res = await fetch(`/api/platform/institutions/${encodeURIComponent(instId)}/data/export/${encodeURIComponent(dataset)}?${params.toString()}`, { headers });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        return showNotice(err.error || 'Export failed.', 'error');
-      }
-
-      const exportId = res.headers.get('X-Export-Log-Id');
-      if (dataset === 'gps_tracking_history' && exportId) {
-        lastBackupExportId = exportId;
-        const backupInput = document.getElementById('sa-dai-backup-id');
-        if (backupInput) backupInput.value = exportId;
-      }
-
-      const blob = await res.blob();
-      const isEnc = res.headers.get('X-Export-Encrypted') === 'AES-256-GCM';
-      const name = triggerBlobDownload(
-        blob,
-        `${dataset}.${format}${isEnc ? '.enc' : ''}`,
-        res.headers.get('Content-Disposition')
+      const { filename, exportLogId } = await secureFetchAndDecrypt(
+        `/api/platform/institutions/${encodeURIComponent(instId)}/data/export/${encodeURIComponent(dataset)}?${params.toString()}`,
+        `${dataset}.${format}`,
+        mime
       );
-      showNotice(`Downloaded ${name}${isEnc ? ' (AES-256-GCM encrypted)' : ''}.`, 'success');
+      if (dataset === 'gps_tracking_history' && exportLogId) {
+        lastBackupExportId = exportLogId;
+        const backupInput = document.getElementById('sa-dai-backup-id');
+        if (backupInput) backupInput.value = exportLogId;
+      }
+      showNotice(`Downloaded ${filename} (end-to-end encrypted in transit, auto-decrypted).`, 'success');
     } catch (e) {
-      showNotice('Network error while exporting file.', 'error');
+      showNotice(e.message || 'Could not download encrypted file.', 'error');
     }
   }
 

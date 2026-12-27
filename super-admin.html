@@ -877,8 +877,8 @@
 
       <!-- Primary Export Card -->
       <div class="dai-section">
-        <h3>Export Encrypted Training Dataset</h3>
-        <p class="dai-desc">Every export is <strong>always encrypted with AES-256-GCM</strong> (<code>.enc</code>) before leaving the server and contains strictly the selected college's records.</p>
+        <h3>Export Training Dataset</h3>
+        <p class="dai-desc">Automatically encrypted end-to-end in transit (ECDH P-256 + AES-256-GCM) and auto-decrypted for your verified Super Admin session — no key entry needed.</p>
 
         <div class="dai-export-row">
           <label class="dai-field">
@@ -889,30 +889,21 @@
             To (optional)
             <input type="date" id="sa-dai-to">
           </label>
-          <label class="dai-field" style="flex: 1; min-width: 240px;">
-            Encryption Passphrase (required, min 12 chars — never stored)
-            <input type="password" id="sa-dai-encrypt-pass" autocomplete="new-password" placeholder="Enter strong passphrase for .enc file">
-          </label>
           <button type="button" class="btn-primary" style="height: 39px;" onclick="saDaiDownloadZip()">
-            <i class="fas fa-lock"></i> Download Encrypted ZIP
+            <i class="fas fa-shield-halved"></i> Download AI Dataset (ZIP)
           </button>
         </div>
 
         <details class="dai-details">
-          <summary><i class="fas fa-chevron-right" style="font-size:11px;"></i> Individual encrypted files (CSV / Excel)</summary>
+          <summary><i class="fas fa-chevron-right" style="font-size:11px;"></i> Individual files (CSV / Excel)</summary>
           <div class="dai-file-grid">
-            <div class="dai-file-item"><span>GPS History</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('gps_tracking_history','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('gps_tracking_history','xlsx')">XLSX.enc</button></span></div>
-            <div class="dai-file-item"><span>Trip History</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trips','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trips','xlsx')">XLSX.enc</button></span></div>
-            <div class="dai-file-item"><span>Trip Analytics</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trip_analytics','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trip_analytics','xlsx')">XLSX.enc</button></span></div>
-            <div class="dai-file-item"><span>Routes</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('routes','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('routes','xlsx')">XLSX.enc</button></span></div>
-            <div class="dai-file-item"><span>Route Stops</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('route_stops','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('route_stops','xlsx')">XLSX.enc</button></span></div>
-            <div class="dai-file-item"><span>Stop Arrivals</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('stop_arrivals','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('stop_arrivals','xlsx')">XLSX.enc</button></span></div>
+            <div class="dai-file-item"><span>GPS History</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('gps_tracking_history','csv')">CSV</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('gps_tracking_history','xlsx')">XLSX</button></span></div>
+            <div class="dai-file-item"><span>Trip History</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trips','csv')">CSV</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trips','xlsx')">XLSX</button></span></div>
+            <div class="dai-file-item"><span>Trip Analytics</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trip_analytics','csv')">CSV</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trip_analytics','xlsx')">XLSX</button></span></div>
+            <div class="dai-file-item"><span>Routes</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('routes','csv')">CSV</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('routes','xlsx')">XLSX</button></span></div>
+            <div class="dai-file-item"><span>Route Stops</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('route_stops','csv')">CSV</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('route_stops','xlsx')">XLSX</button></span></div>
+            <div class="dai-file-item"><span>Stop Arrivals</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('stop_arrivals','csv')">CSV</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('stop_arrivals','xlsx')">XLSX</button></span></div>
           </div>
-        </details>
-
-        <details class="dai-details">
-          <summary><i class="fas fa-chevron-right" style="font-size:11px;"></i> How to decrypt a downloaded .enc file</summary>
-          <pre style="margin:10px 0 0;padding:10px 12px;background:#0f172a;color:#e2e8f0;border-radius:10px;font-size:11px;overflow-x:auto;white-space:pre-wrap;">node -e "const fs=require('fs'),{decryptBufferAes256Gcm}=require('./backend/src/platform/exportUtils'); fs.writeFileSync('out.zip', decryptBufferAes256Gcm(fs.readFileSync('file.zip.enc'), 'YOUR_PASSPHRASE'));"</pre>
         </details>
       </div>
 
@@ -1782,7 +1773,7 @@
       loadInstitutions();
     });
   </script>
-  <script src="js/super-admin-data-ai.js?v=1"></script>
+  <script src="js/super-admin-data-ai.js?v=2"></script>
 </body>
 </html>
 

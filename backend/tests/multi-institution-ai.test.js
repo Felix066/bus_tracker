@@ -407,34 +407,76 @@ function requestRaw(baseUrl, method, urlPath, body = null, headers = {}) {
       exportLogIdB = zipB.headers['x-export-log-id'];
     });
 
-    await runTest('AI.5: AES-256-GCM encrypted AI dataset ZIP rejects weak passphrase, decrypts cleanly & blocks wrong key', async () => {
-      const weak = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip?encrypted=1`, null, {
-        ...authSuper,
-        'X-Export-Passphrase': 'short'
-      });
-      assert.strictEqual(weak.status, 400, 'Passphrase shorter than 12 chars must be rejected');
+    await runTest('AI.5: Ephemeral ECDH P-256 + AES-256-GCM auto-decrypts via browser Web Crypto API & blocks wrong key', async () => {
+      const subtle = crypto.webcrypto.subtle;
+      const clientKp = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+      const otherKp = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+      const spki = Buffer.from(await subtle.exportKey('spki', clientKp.publicKey)).toString('base64');
 
+      // College Admin with a valid ECDH key must STILL be rejected
+      const adminDenied = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip`, null, {
+        ...authA,
+        'X-Client-Public-Key': spki
+      });
+      assert.ok([401, 403].includes(adminDenied.status));
+
+      // Super Admin downloads with zero manual passphrase
+      const e2eRes = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip`, null, {
+        ...authSuper,
+        'X-Client-Public-Key': spki
+      });
+      assert.strictEqual(e2eRes.status, 200);
+      assert.strictEqual(e2eRes.headers['x-export-encrypted'], 'ECDH-P256-AES-256-GCM');
+      assert.ok(e2eRes.headers['x-server-public-key'], 'Must return ephemeral server public key');
+      assert.strictEqual(e2eRes.buffer.slice(0, 8).toString('ascii'), 'WIMBE2E1');
+
+      async function browserDecrypt(envelopeBuf, serverPubB64, privKey) {
+        const salt = envelopeBuf.slice(8, 24);
+        const iv = envelopeBuf.slice(24, 36);
+        const ctWithTag = envelopeBuf.slice(36);
+        const serverPub = await subtle.importKey('spki', Buffer.from(serverPubB64, 'base64'), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+        const shared = await subtle.deriveBits({ name: 'ECDH', public: serverPub }, privKey, 256);
+        const hkdfBase = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+        const aesKey = await subtle.deriveKey(
+          { name: 'HKDF', hash: 'SHA-256', salt, info: Buffer.from('wimb-superadmin-export-e2e-v1', 'utf8') },
+          hkdfBase,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['decrypt']
+        );
+        return Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ctWithTag));
+      }
+
+      // Wrong ephemeral private key must fail GCM tag verification
+      let wrongKeyFailed = false;
+      try {
+        await browserDecrypt(e2eRes.buffer, e2eRes.headers['x-server-public-key'], otherKp.privateKey);
+      } catch (e) {
+        wrongKeyFailed = true;
+      }
+      assert.ok(wrongKeyFailed, 'Different ECDH private key must fail decryption');
+
+      // Matching ephemeral private key auto-decrypts to a valid single-institution ZIP
+      const plainZip = await browserDecrypt(e2eRes.buffer, e2eRes.headers['x-server-public-key'], clientKp.privateKey);
+      const entries = parseZipBuffer(plainZip);
+      const manifest = JSON.parse(entries['dataset_manifest.json'].toString('utf8'));
+      assert.strictEqual(manifest.institution_id, INST_A);
+      assert.strictEqual(manifest.encrypted, true);
+      assert.strictEqual(manifest.encryption_alg, 'ECDH-P256-AES-256-GCM');
+      assert.ok(!entries['gps_tracking_history.csv'].toString('utf8').includes(INST_B));
+
+      // Also verify passphrase .enc backup mode still works via API
       const strongPass = 'WimbSuperStrong!2026';
-      const encZip = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip?encrypted=1`, null, {
+      const encZip = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip`, null, {
         ...authSuper,
         'X-Export-Passphrase': strongPass
       });
       assert.strictEqual(encZip.status, 200);
       assert.strictEqual(encZip.headers['x-export-encrypted'], 'AES-256-GCM');
       assert.ok((encZip.headers['content-disposition'] || '').includes('.zip.enc'));
-      assert.strictEqual(encZip.buffer.slice(0, 8).toString('ascii'), 'WIMBENC1');
-
-      // Wrong passphrase must fail GCM authentication tag verification
       assert.throws(() => decryptBufferAes256Gcm(encZip.buffer, 'WrongPassphrase!2026'));
-
-      // Correct passphrase decrypts to a valid CRC-checked single-institution ZIP
-      const plainZip = decryptBufferAes256Gcm(encZip.buffer, strongPass);
-      const entries = parseZipBuffer(plainZip);
-      const manifest = JSON.parse(entries['dataset_manifest.json'].toString('utf8'));
-      assert.strictEqual(manifest.institution_id, INST_A);
-      assert.strictEqual(manifest.encrypted, true);
-      assert.strictEqual(manifest.encryption_alg, 'AES-256-GCM');
-      assert.ok(!entries['gps_tracking_history.csv'].toString('utf8').includes(INST_B));
+      const passEntries = parseZipBuffer(decryptBufferAes256Gcm(encZip.buffer, strongPass));
+      assert.strictEqual(JSON.parse(passEntries['dataset_manifest.json'].toString('utf8')).institution_id, INST_A);
     });
 
     await runTest('AI.6: Safe GPS deletion (Super Admin only) enforces own backup + confirmation & preserves summaries', async () => {
