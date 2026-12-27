@@ -1,28 +1,33 @@
 // backend/src/platform/multiInstitutionRoutes.js
 // Modular Express routes for:
-//   - Institution-scoped Routes & Route Stops CRUD
-//   - Dataset Summary, CSV / Excel (.xlsx) Exports, Complete AI Dataset ZIP
-//   - Backup-verified Safe Historical GPS Deletion
-//   - Institution-specific AI Training, Predictions & Transport Reports
+//   - Operational Routes & Route Stops CRUD (College Admin, institution-scoped)
+//   - AI Training Data, CSV/Excel/ZIP Exports (optional AES-256-GCM encryption),
+//     Safe Historical GPS Cleanup, AI Training, Predictions & Reports
+//     ---> STRICTLY SUPER ADMIN ONLY (/api/platform/institutions/:id/...)
 //   - Central Platform Admin Usage Stats, Subscriptions & System Health
 //
 // SECURITY INVARIANT:
-//   - Every /api/admin/* route derives institution_id STRICTLY from req.user.institution_id.
-//   - Client-supplied institution_id in query or body is ALWAYS ignored on admin endpoints.
-//   - Platform Admin usage endpoint returns aggregate counts ONLY (no student/driver PII).
+//   - College Admins (role: 'admin') have NO access to AI datasets, exports,
+//     training, predictions, or GPS cleanup endpoints.
+//   - Every Super Admin dataset/AI operation targets ONE explicit :id UUID and
+//     NEVER mixes records across institutions.
+//   - Encrypted exports use AES-256-GCM with scrypt key derivation; passphrases
+//     are read from X-Export-Passphrase header (never URL query strings) and
+//     are never logged or stored.
 
 const express = require('express');
 const {
   DATASET_SCHEMA_VERSION,
+  ENC_MIN_PASSPHRASE_LEN,
   sha256Hex,
   toCsv,
   toXlsxBuffer,
   createZipBuffer,
-  buildDatasetManifest
+  buildDatasetManifest,
+  encryptBufferAes256Gcm
 } = require('./exportUtils');
 const {
   DEFAULT_MIN_TRAINING_SAMPLES,
-  computeTripAnalyticsRecord,
   trainInstitutionEtaModel,
   predictEta,
   predictDelay,
@@ -84,6 +89,20 @@ function isUuid(val) {
   return typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 }
 
+function resolveEncryptionPassphrase(req) {
+  // Encryption is MANDATORY for all exported datasets (cannot be bypassed via query params).
+  const headerPass = String(req.headers['x-export-passphrase'] || '').trim();
+  const secret = headerPass || String(process.env.AI_EXPORT_ENCRYPTION_KEY || '').trim();
+  if (secret.length < ENC_MIN_PASSPHRASE_LEN) {
+    return {
+      encrypt: true,
+      passphrase: null,
+      error: `Mandatory AES-256-GCM encryption requires a passphrase of at least ${ENC_MIN_PASSPHRASE_LEN} characters (via X-Export-Passphrase header or AI_EXPORT_ENCRYPTION_KEY).`
+    };
+  }
+  return { encrypt: true, passphrase: secret, error: null };
+}
+
 async function safeSelect(sb, table, cols, institutionId, { dateCol = null, dateFrom = null, dateTo = null, limit = 50000 } = {}) {
   try {
     let q = sb.from(table).select(cols).eq('institution_id', institutionId);
@@ -112,7 +131,6 @@ async function getInstitutionOr404(sb, instId) {
 function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAdmin, logPlatformAudit }) {
   const router = express.Router();
 
-  // Helper: fetch latest active/ready ETA model for this institution ONLY
   async function getActiveEtaModel(sb, instId) {
     try {
       const { data } = await sb
@@ -129,7 +147,6 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   }
 
-  // Helper: fetch a dataset strictly scoped to req.user.institution_id
   async function fetchDataset(sb, datasetName, instId, dateFrom, dateTo) {
     const cols = DATASET_COLUMNS[datasetName];
     if (!cols) throw new Error(`Unknown dataset: ${datasetName}`);
@@ -139,7 +156,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
   }
 
   // ==========================================================================
-  // 1. ROUTES & ROUTE STOPS CRUD (strictly institution-scoped)
+  // 1. OPERATIONAL ROUTES & ROUTE STOPS CRUD (College Admin, institution-scoped)
   // ==========================================================================
   router.get('/api/admin/routes', requireRole(['admin']), async (req, res) => {
     try {
@@ -255,12 +272,17 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
   });
 
   // ==========================================================================
-  // 2. DATA MANAGEMENT SUMMARY & EXPORTS (CSV / EXCEL .XLSX / AI ZIP)
+  // 2. SUPER ADMIN ONLY: DATA MANAGEMENT, ENCRYPTED EXPORTS & AI TRAINING
+  //    (strictly per institution_id — zero cross-college mixing)
   // ==========================================================================
-  router.get('/api/admin/data/summary', requireRole(['admin']), async (req, res) => {
+  router.get('/api/platform/institutions/:id/data/summary', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
+      const inst = await getInstitutionOr404(sb, instId);
+      if (!inst) return res.status(404).json({ error: 'Institution not found.' });
+
       const dateFrom = parseIsoOrNull(req.query.date_from);
       const dateTo = parseIsoOrNull(req.query.date_to);
 
@@ -278,15 +300,15 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
 
       const activeTripIds = new Set(trips.filter((t) => t.status === 'active').map((t) => t.id));
       const eligibleDeleteGps = gps.filter((g) => !activeTripIds.has(g.trip_id)).length;
-      const completedTrips = trips.filter((t) => t.status === 'completed').length;
 
       res.json({
         success: true,
         institution_id: instId,
+        institution_name: inst.institution_name,
         schema_version: DATASET_SCHEMA_VERSION,
         counts: {
           trips: trips.length,
-          completed_trips: completedTrips,
+          completed_trips: trips.filter((t) => t.status === 'completed').length,
           active_trips: activeTripIds.size,
           gps_tracking_history: gps.length,
           eligible_deletable_gps: eligibleDeleteGps,
@@ -309,10 +331,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.get('/api/admin/data/export/:dataset', requireRole(['admin']), async (req, res) => {
+  router.get('/api/platform/institutions/:id/data/export/:dataset', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const dataset = String(req.params.dataset || '').trim();
       const format = String(req.query.format || 'csv').toLowerCase();
       if (!DATASET_COLUMNS[dataset]) {
@@ -322,6 +345,9 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         return res.status(400).json({ error: "Format must be 'csv' or 'xlsx'." });
       }
 
+      const encOpts = resolveEncryptionPassphrase(req);
+      if (encOpts.error) return res.status(400).json({ error: encOpts.error });
+
       const inst = await getInstitutionOr404(sb, instId);
       if (!inst) return res.status(404).json({ error: 'Institution not found.' });
 
@@ -330,23 +356,27 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       const rows = await fetchDataset(sb, dataset, instId, dateFrom, dateTo);
       const cols = DATASET_COLUMNS[dataset];
 
-      const fileBuffer = format === 'xlsx'
+      const rawBuffer = format === 'xlsx'
         ? toXlsxBuffer(dataset, rows, cols)
         : Buffer.from(toCsv(rows, cols), 'utf8');
-      const checksum = sha256Hex(fileBuffer);
+      const outBuffer = encOpts.encrypt ? encryptBufferAes256Gcm(rawBuffer, encOpts.passphrase) : rawBuffer;
+      const checksum = sha256Hex(outBuffer);
       const datasetVersion = `v-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
 
-      // Record export audit log (also used to verify GPS backup before deletion)
       let exportLogId = null;
       try {
         const { data: logRow } = await sb.from('data_export_logs').insert({
           institution_id: instId,
-          exported_by: req.user.username || 'admin',
+          exported_by: req.superAdmin?.username || 'super_admin',
           export_type: dataset,
           format,
           date_from: dateFrom,
           date_to: dateTo,
-          row_counts_json: { [dataset]: rows.length },
+          row_counts_json: {
+            [dataset]: rows.length,
+            encrypted: encOpts.encrypt,
+            encryption_alg: encOpts.encrypt ? 'AES-256-GCM' : null
+          },
           checksum_sha256: checksum,
           dataset_version: datasetVersion,
           verified_for_delete: dataset === 'gps_tracking_history'
@@ -355,24 +385,30 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       } catch (e) {}
 
       const slug = (inst.institution_code || instId.slice(0, 8)).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-      const filename = `${slug}_${dataset}.${format}`;
-      res.setHeader('Content-Type', format === 'xlsx'
-        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        : 'text/csv; charset=utf-8');
+      const filename = `${slug}_${dataset}.${format}${encOpts.encrypt ? '.enc' : ''}`;
+      res.setHeader('Content-Type', encOpts.encrypt
+        ? 'application/octet-stream'
+        : (format === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv; charset=utf-8'));
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('X-Export-Checksum', checksum);
+      if (encOpts.encrypt) res.setHeader('X-Export-Encrypted', 'AES-256-GCM');
       if (exportLogId) res.setHeader('X-Export-Log-Id', exportLogId);
-      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, Content-Disposition');
-      res.send(fileBuffer);
+      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, X-Export-Encrypted, Content-Disposition');
+      res.send(outBuffer);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
   });
 
-  router.get('/api/admin/data/export-zip', requireRole(['admin']), async (req, res) => {
+  router.get('/api/platform/institutions/:id/data/export-zip', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
+
+      const encOpts = resolveEncryptionPassphrase(req);
+      if (encOpts.error) return res.status(400).json({ error: encOpts.error });
+
       const inst = await getInstitutionOr404(sb, instId);
       if (!inst) return res.status(404).json({ error: 'Institution not found.' });
 
@@ -391,8 +427,10 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       const datasets = { trips, gps_tracking_history, trip_analytics, routes, route_stops, stop_arrivals };
       const datasetVersion = `v-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
       const manifest = buildDatasetManifest({ institution: inst, dateFrom, dateTo, datasets, datasetVersion });
+      manifest.encrypted = encOpts.encrypt;
+      manifest.encryption_alg = encOpts.encrypt ? 'AES-256-GCM' : null;
 
-      const zipBuf = createZipBuffer([
+      const rawZip = createZipBuffer([
         { name: 'trips.csv', content: toCsv(trips, DATASET_COLUMNS.trips) },
         { name: 'gps_tracking_history.csv', content: toCsv(gps_tracking_history, DATASET_COLUMNS.gps_tracking_history) },
         { name: 'trip_analytics.csv', content: toCsv(trip_analytics, DATASET_COLUMNS.trip_analytics) },
@@ -402,17 +440,22 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         { name: 'dataset_manifest.json', content: JSON.stringify(manifest, null, 2) }
       ]);
 
-      const checksum = sha256Hex(zipBuf);
+      const outBuf = encOpts.encrypt ? encryptBufferAes256Gcm(rawZip, encOpts.passphrase) : rawZip;
+      const checksum = sha256Hex(outBuf);
       let exportLogId = null;
       try {
         const { data: logRow } = await sb.from('data_export_logs').insert({
           institution_id: instId,
-          exported_by: req.user.username || 'admin',
+          exported_by: req.superAdmin?.username || 'super_admin',
           export_type: 'full_dataset_zip',
           format: 'zip',
           date_from: dateFrom,
           date_to: dateTo,
-          row_counts_json: manifest.counts,
+          row_counts_json: {
+            ...manifest.counts,
+            encrypted: encOpts.encrypt,
+            encryption_alg: encOpts.encrypt ? 'AES-256-GCM' : null
+          },
           checksum_sha256: checksum,
           dataset_version: datasetVersion,
           verified_for_delete: true
@@ -421,28 +464,33 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       } catch (e) {}
 
       if (typeof logPlatformAudit === 'function') {
-        await logPlatformAudit(req.user.username, 'institution_admin', 'AI_DATASET_ZIP_EXPORTED', instId, { export_log_id: exportLogId, counts: manifest.counts }, req);
+        await logPlatformAudit(req.superAdmin?.username || 'super_admin', 'super_admin', 'AI_DATASET_ZIP_EXPORTED', instId, {
+          export_log_id: exportLogId,
+          encrypted: encOpts.encrypt,
+          counts: manifest.counts
+        }, req);
       }
 
       const slug = (inst.institution_code || instId.slice(0, 8)).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${slug}_ai_training_dataset.zip"`);
+      const filename = `${slug}_ai_training_dataset.zip${encOpts.encrypt ? '.enc' : ''}`;
+      res.setHeader('Content-Type', encOpts.encrypt ? 'application/octet-stream' : 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('X-Export-Checksum', checksum);
+      if (encOpts.encrypt) res.setHeader('X-Export-Encrypted', 'AES-256-GCM');
       if (exportLogId) res.setHeader('X-Export-Log-Id', exportLogId);
-      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, Content-Disposition');
-      res.send(zipBuf);
+      res.setHeader('Access-Control-Expose-Headers', 'X-Export-Log-Id, X-Export-Checksum, X-Export-Encrypted, Content-Disposition');
+      res.send(outBuf);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
   });
 
-  // ==========================================================================
-  // 3. SAFE BACKUP-VERIFIED HISTORICAL GPS DELETION
-  // ==========================================================================
-  router.post('/api/admin/data/gps/delete', requireRole(['admin']), async (req, res) => {
+  // Safe backup-verified historical GPS deletion (Super Admin only)
+  router.post('/api/platform/institutions/:id/data/gps/delete', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const { export_log_id, confirm_text, date_from, date_to } = req.body || {};
 
       if (confirm_text !== 'DELETE GPS HISTORY') {
@@ -452,7 +500,6 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         return res.status(400).json({ error: 'A verified export_log_id backup is required before deleting GPS history.' });
       }
 
-      // Verify backup belongs STRICTLY to this institution
       const { data: expRow, error: expErr } = await sb
         .from('data_export_logs')
         .select('*')
@@ -461,20 +508,20 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         .maybeSingle();
 
       if (expErr || !expRow || !expRow.verified_for_delete || !['full_dataset_zip', 'gps_tracking_history'].includes(expRow.export_type)) {
-        return res.status(403).json({ error: 'Forbidden: Verified GPS/ZIP backup log not found for your institution.' });
+        return res.status(403).json({ error: 'Forbidden: Verified GPS/ZIP backup log not found for this institution.' });
       }
 
       const dFrom = parseIsoOrNull(date_from);
       const dTo = parseIsoOrNull(date_to);
+      const actor = req.superAdmin?.username || 'super_admin';
 
-      // Try transactional PostgreSQL RPC first
       let summary = null;
       let usedRpc = false;
       try {
         if (typeof sb.rpc === 'function') {
           const { data: rpcData, error: rpcErr } = await sb.rpc('safe_archive_delete_institution_gps', {
             p_institution_id: instId,
-            p_admin_username: req.user.username || 'admin',
+            p_admin_username: actor,
             p_export_log_id: export_log_id,
             p_date_from: dFrom,
             p_date_to: dTo
@@ -486,7 +533,6 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         }
       } catch (e) {}
 
-      // Safe transactional-order fallback (e.g. local/mock environments without RPC)
       if (!usedRpc) {
         const [tripsRes, gpsRes, analyticsRes, arrivalsRes] = await Promise.all([
           sb.from('trips').select('id, status, institution_id').eq('institution_id', instId),
@@ -516,7 +562,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
 
         const { data: delLog } = await sb.from('data_deletion_logs').insert({
           institution_id: instId,
-          deleted_by: req.user.username || 'admin',
+          deleted_by: actor,
           export_log_id,
           date_from: dFrom,
           date_to: dTo,
@@ -525,7 +571,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
           preserved_analytics_count: preservedAnalyticsCount,
           preserved_stop_arrivals_count: preservedStopArrivalsCount,
           status: 'completed',
-          notes: 'Backup-verified safe historical GPS cleanup'
+          notes: 'Super Admin backup-verified safe historical GPS cleanup'
         }).select().single();
 
         summary = {
@@ -537,16 +583,8 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
         };
       }
 
-      try {
-        await sb.from('admin_logs').insert({
-          admin_username: req.user.username || 'admin',
-          institution_id: instId,
-          action_text: `Deleted ${summary.deleted_gps_count} historical GPS records (backup ${String(export_log_id).slice(0, 8)}; trips & analytics preserved)`
-        });
-      } catch (e) {}
-
       if (typeof logPlatformAudit === 'function') {
-        await logPlatformAudit(req.user.username, 'institution_admin', 'HISTORICAL_GPS_DELETED', instId, summary, req);
+        await logPlatformAudit(actor, 'super_admin', 'HISTORICAL_GPS_DELETED', instId, summary, req);
       }
 
       res.json({ success: true, ...summary });
@@ -555,13 +593,12 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  // ==========================================================================
-  // 4. INSTITUTION-SPECIFIC AI TRAINING, PREDICTIONS & REPORTS
-  // ==========================================================================
-  router.get('/api/admin/ai/status', requireRole(['admin']), async (req, res) => {
+  // Institution-specific AI status, training, predictions & reports (Super Admin only)
+  router.get('/api/platform/institutions/:id/ai/status', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const [modelsRes, analyticsRes] = await Promise.all([
         sb.from('ai_models').select('*').eq('institution_id', instId).order('model_version', { ascending: false }).limit(20),
         sb.from('trip_analytics').select('id').eq('institution_id', instId)
@@ -585,10 +622,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.post('/api/admin/ai/train', requireRole(['admin']), async (req, res) => {
+  router.post('/api/platform/institutions/:id/ai/train', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const inst = await getInstitutionOr404(sb, instId);
       if (!inst) return res.status(404).json({ error: 'Institution not found.' });
 
@@ -608,7 +646,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
       if (error) return res.status(500).json({ error: error.message });
 
       if (typeof logPlatformAudit === 'function') {
-        await logPlatformAudit(req.user.username, 'institution_admin', 'INSTITUTION_AI_MODEL_TRAINED', instId, {
+        await logPlatformAudit(req.superAdmin?.username || 'super_admin', 'super_admin', 'INSTITUTION_AI_MODEL_TRAINED', instId, {
           model_identifier: savedModel.model_identifier,
           status: savedModel.status,
           training_samples: savedModel.training_samples
@@ -621,10 +659,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.post('/api/admin/ai/predict/eta', requireRole(['admin']), async (req, res) => {
+  router.post('/api/platform/institutions/:id/ai/predict/eta', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const inst = await getInstitutionOr404(sb, instId);
       if (!inst) return res.status(404).json({ error: 'Institution not found.' });
 
@@ -648,10 +687,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.post('/api/admin/ai/predict/delay', requireRole(['admin']), async (req, res) => {
+  router.post('/api/platform/institutions/:id/ai/predict/delay', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const inst = await getInstitutionOr404(sb, instId);
       if (!inst) return res.status(404).json({ error: 'Institution not found.' });
 
@@ -676,10 +716,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.post('/api/admin/ai/predict/stop-arrivals', requireRole(['admin']), async (req, res) => {
+  router.post('/api/platform/institutions/:id/ai/predict/stop-arrivals', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const inst = await getInstitutionOr404(sb, instId);
       if (!inst) return res.status(404).json({ error: 'Institution not found.' });
 
@@ -688,7 +729,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
 
       const { data: routeRow } = await sb.from('routes').select('*').eq('id', route_id).maybeSingle();
       if (!routeRow || routeRow.institution_id !== instId) {
-        return res.status(403).json({ error: 'Forbidden: Route not found for your institution.' });
+        return res.status(403).json({ error: 'Forbidden: Route not found for this institution.' });
       }
       const { data: stops } = await sb.from('route_stops').select('*').eq('institution_id', instId).eq('route_id', route_id).order('stop_order');
       const model = await getActiveEtaModel(sb, instId);
@@ -710,10 +751,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.post('/api/admin/ai/analyze-gps', requireRole(['admin']), async (req, res) => {
+  router.post('/api/platform/institutions/:id/ai/analyze-gps', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const { trip_id } = req.body || {};
       let q = sb.from('gps_tracking_history').select('*').eq('institution_id', instId);
       if (trip_id) q = q.eq('trip_id', trip_id);
@@ -725,10 +767,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.get('/api/admin/ai/reports', requireRole(['admin']), async (req, res) => {
+  router.get('/api/platform/institutions/:id/ai/reports', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const inst = await getInstitutionOr404(sb, instId);
       if (!inst) return res.status(404).json({ error: 'Institution not found.' });
 
@@ -763,10 +806,11 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
     }
   });
 
-  router.get('/api/admin/ai/predictions', requireRole(['admin']), async (req, res) => {
+  router.get('/api/platform/institutions/:id/ai/predictions', requireSuperAdmin, async (req, res) => {
     try {
       const sb = getSupabase();
-      const instId = req.user.institution_id;
+      const instId = req.params.id;
+      if (!isUuid(instId)) return res.status(400).json({ error: 'Invalid institution ID.' });
       const { data, error } = await sb
         .from('ai_predictions')
         .select('*')
@@ -781,7 +825,7 @@ function createMultiInstitutionRouter({ getSupabase, requireRole, requireSuperAd
   });
 
   // ==========================================================================
-  // 5. CENTRAL PLATFORM ADMIN (USAGE, SUBSCRIPTIONS & SYSTEM HEALTH ONLY — NO PII)
+  // 3. CENTRAL PLATFORM ADMIN (USAGE, SUBSCRIPTIONS & SYSTEM HEALTH — NO PII)
   // ==========================================================================
   router.get('/api/platform/institutions/:id/usage', requireSuperAdmin, async (req, res) => {
     try {

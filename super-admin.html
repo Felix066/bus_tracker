@@ -408,6 +408,213 @@
       background: #334155;
       color: #ffffff;
     }
+
+    /* Super Admin Data & AI Tab (Clean Minimal Layout) */
+    .dai-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    .dai-select-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      min-width: 240px;
+      max-width: 520px;
+    }
+    .dai-select-group label {
+      font-size: 13px;
+      font-weight: 700;
+      color: #475569;
+      white-space: nowrap;
+    }
+    .dai-notice {
+      display: none;
+      margin-bottom: 16px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      border: 1px solid #bbf7d0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .dai-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .dai-stat {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .dai-stat-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #64748b;
+      margin-bottom: 4px;
+    }
+    .dai-stat-value {
+      font-size: 24px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .dai-stat-sub {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 2px;
+    }
+    .dai-section {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .dai-section h3 {
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .dai-section p.dai-desc {
+      margin: 0 0 14px;
+      font-size: 13px;
+      color: #64748b;
+    }
+    .dai-export-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 12px;
+    }
+    .dai-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+    }
+    .dai-field input {
+      padding: 9px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 13px;
+      color: #0f172a;
+      background: #ffffff;
+    }
+    .dai-encrypt-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #334155;
+      cursor: pointer;
+    }
+    .dai-encrypt-toggle input {
+      width: 16px;
+      height: 16px;
+      accent-color: #4f46e5;
+    }
+    .dai-details {
+      margin-top: 14px;
+      border-top: 1px solid #e2e8f0;
+      padding-top: 12px;
+    }
+    .dai-details summary {
+      font-size: 13px;
+      font-weight: 700;
+      color: #475569;
+      cursor: pointer;
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dai-details summary::-webkit-details-marker { display: none; }
+    .dai-file-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .dai-file-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #1e293b;
+    }
+    .dai-mini-btn {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 7px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .dai-mini-btn:hover { background: #f1f5f9; }
+    .dai-two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .dai-report {
+      display: none;
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      color: #1e293b;
+    }
+    .dai-danger-btn {
+      background: #dc2626;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .dai-danger-btn:hover { background: #b91c1c; }
+    .dai-btn-ghost {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 12px;
+      padding: 9px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .dai-btn-ghost:hover { background: #f1f5f9; }
   </style>
 </head>
 <body>
@@ -475,6 +682,9 @@
       </button>
       <button class="tab-item" onclick="switchTab('security', this)">
         <i class="fas fa-shield-alt"></i> Security &amp; MFA
+      </button>
+      <button class="tab-item" onclick="switchTab('data-ai', this)">
+        <i class="fas fa-database"></i> Data &amp; AI
       </button>
     </div>
 
@@ -629,6 +839,125 @@
               <i class="fas fa-shield-halved"></i> Disable Two-Factor Authentication
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: DATA & AI (SUPER ADMIN ONLY, STRICTLY PER INSTITUTION) -->
+    <div id="tab-data-ai" class="card-panel" style="display: none;">
+      <div class="dai-toolbar">
+        <div class="dai-select-group">
+          <label for="sa-dai-institution">College</label>
+          <select id="sa-dai-institution" class="form-input" onchange="saDaiLoadSummary()"></select>
+        </div>
+        <button type="button" class="dai-btn-ghost" onclick="saDaiLoadSummary()">
+          <i class="fas fa-rotate-right"></i> Refresh
+        </button>
+      </div>
+
+      <div id="sa-dai-notice" class="dai-notice"></div>
+
+      <div class="dai-stats">
+        <div class="dai-stat">
+          <div class="dai-stat-label">Trips</div>
+          <div class="dai-stat-value" id="sa-dai-stat-trips">-</div>
+          <div class="dai-stat-sub" id="sa-dai-stat-trips-sub">Completed &amp; active</div>
+        </div>
+        <div class="dai-stat">
+          <div class="dai-stat-label">GPS Records</div>
+          <div class="dai-stat-value" id="sa-dai-stat-gps">-</div>
+          <div class="dai-stat-sub" id="sa-dai-stat-gps-sub">Isolated to selected college</div>
+        </div>
+        <div class="dai-stat">
+          <div class="dai-stat-label">AI Model</div>
+          <div class="dai-stat-value" id="sa-dai-stat-model">-</div>
+          <div class="dai-stat-sub" id="sa-dai-stat-model-sub">No cross-college mixing</div>
+        </div>
+      </div>
+
+      <!-- Primary Export Card -->
+      <div class="dai-section">
+        <h3>Export Encrypted Training Dataset</h3>
+        <p class="dai-desc">Every export is <strong>always encrypted with AES-256-GCM</strong> (<code>.enc</code>) before leaving the server and contains strictly the selected college's records.</p>
+
+        <div class="dai-export-row">
+          <label class="dai-field">
+            From (optional)
+            <input type="date" id="sa-dai-from">
+          </label>
+          <label class="dai-field">
+            To (optional)
+            <input type="date" id="sa-dai-to">
+          </label>
+          <label class="dai-field" style="flex: 1; min-width: 240px;">
+            Encryption Passphrase (required, min 12 chars — never stored)
+            <input type="password" id="sa-dai-encrypt-pass" autocomplete="new-password" placeholder="Enter strong passphrase for .enc file">
+          </label>
+          <button type="button" class="btn-primary" style="height: 39px;" onclick="saDaiDownloadZip()">
+            <i class="fas fa-lock"></i> Download Encrypted ZIP
+          </button>
+        </div>
+
+        <details class="dai-details">
+          <summary><i class="fas fa-chevron-right" style="font-size:11px;"></i> Individual encrypted files (CSV / Excel)</summary>
+          <div class="dai-file-grid">
+            <div class="dai-file-item"><span>GPS History</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('gps_tracking_history','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('gps_tracking_history','xlsx')">XLSX.enc</button></span></div>
+            <div class="dai-file-item"><span>Trip History</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trips','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trips','xlsx')">XLSX.enc</button></span></div>
+            <div class="dai-file-item"><span>Trip Analytics</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trip_analytics','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('trip_analytics','xlsx')">XLSX.enc</button></span></div>
+            <div class="dai-file-item"><span>Routes</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('routes','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('routes','xlsx')">XLSX.enc</button></span></div>
+            <div class="dai-file-item"><span>Route Stops</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('route_stops','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('route_stops','xlsx')">XLSX.enc</button></span></div>
+            <div class="dai-file-item"><span>Stop Arrivals</span><span><button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('stop_arrivals','csv')">CSV.enc</button> <button type="button" class="dai-mini-btn" onclick="saDaiDownloadFile('stop_arrivals','xlsx')">XLSX.enc</button></span></div>
+          </div>
+        </details>
+
+        <details class="dai-details">
+          <summary><i class="fas fa-chevron-right" style="font-size:11px;"></i> How to decrypt a downloaded .enc file</summary>
+          <pre style="margin:10px 0 0;padding:10px 12px;background:#0f172a;color:#e2e8f0;border-radius:10px;font-size:11px;overflow-x:auto;white-space:pre-wrap;">node -e "const fs=require('fs'),{decryptBufferAes256Gcm}=require('./backend/src/platform/exportUtils'); fs.writeFileSync('out.zip', decryptBufferAes256Gcm(fs.readFileSync('file.zip.enc'), 'YOUR_PASSPHRASE'));"</pre>
+        </details>
+      </div>
+
+      <!-- Compact 2-Column Row: Institution AI + Safe Cleanup -->
+      <div class="dai-two-col">
+        <div class="dai-section" style="margin-bottom: 0;">
+          <h3>Institution AI</h3>
+          <p class="dai-desc">Train or review analytics strictly for the selected college.</p>
+          <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+            <button type="button" class="btn-primary" style="font-size: 13px;" onclick="saDaiTrainModel()">
+              <i class="fas fa-brain"></i> Train Model
+            </button>
+            <button type="button" class="dai-btn-ghost" onclick="saDaiGenerateReport()">
+              <i class="fas fa-file-lines"></i> Transport Report
+            </button>
+          </div>
+          <pre id="sa-dai-report-box" class="dai-report"></pre>
+        </div>
+
+        <div class="dai-section" style="margin-bottom: 0; border-color: #fecaca;">
+          <h3 style="color: #991b1b;">Safe GPS Cleanup</h3>
+          <p class="dai-desc">Requires a verified backup export first. Active trips and trip summaries are always preserved.</p>
+          <details>
+            <summary style="font-size: 13px; font-weight: 700; color: #991b1b; cursor: pointer;">Open cleanup controls</summary>
+            <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 12px;">
+              <input type="text" id="sa-dai-backup-id" class="form-input" placeholder="Backup Export ID (auto-filled after download)">
+              <input type="text" id="sa-dai-delete-confirm" class="form-input" placeholder="Type DELETE GPS HISTORY to confirm" style="border-color: #fca5a5;">
+              <div>
+                <button type="button" class="dai-danger-btn" onclick="saDaiDeleteGps()">Delete Eligible Historical GPS</button>
+              </div>
+            </div>
+            <div style="overflow-x: auto; margin-top: 12px;">
+              <table style="width: 100%; border-collapse: collapse;">
+                <thead>
+                  <tr style="background: #f8fafc; text-align: left; font-size: 11px; color: #475569;">
+                    <th style="padding: 7px 10px;">Date</th>
+                    <th style="padding: 7px 10px;">Actor</th>
+                    <th style="padding: 7px 10px;">Removed</th>
+                    <th style="padding: 7px 10px;">Preserved</th>
+                  </tr>
+                </thead>
+                <tbody id="sa-dai-deletions-body"></tbody>
+              </table>
+            </div>
+          </details>
         </div>
       </div>
     </div>
@@ -824,9 +1153,11 @@
       document.getElementById('tab-institutions').style.display = tabName === 'institutions' ? 'block' : 'none';
       document.getElementById('tab-audit').style.display = tabName === 'audit' ? 'block' : 'none';
       document.getElementById('tab-security').style.display = tabName === 'security' ? 'block' : 'none';
+      document.getElementById('tab-data-ai').style.display = tabName === 'data-ai' ? 'block' : 'none';
 
       if (tabName === 'audit') loadAuditLogs();
       if (tabName === 'security') loadSecurityStatus();
+      if (tabName === 'data-ai' && typeof initSuperAdminDataAi === 'function') initSuperAdminDataAi();
     }
 
     async function loadSecurityStatus() {
@@ -1451,6 +1782,7 @@
       loadInstitutions();
     });
   </script>
+  <script src="js/super-admin-data-ai.js?v=1"></script>
 </body>
 </html>
 

@@ -1022,35 +1022,9 @@
 
     #tab-analytics.active,
     #tab-destination.active,
-    #tab-institution.active,
-    #tab-data-ai.active {
+    #tab-institution.active {
       display: block !important;
       width: 100%;
-    }
-
-    #tab-data-ai .stats-grid {
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 16px;
-      margin-bottom: 20px;
-    }
-
-    .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 7px 12px;
-      border-radius: 8px;
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      color: #0f172a;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-
-    .btn-secondary:hover {
-      background: #f1f5f9;
-      border-color: #94a3b8;
     }
 
     /* Trip Analytics & History Header */
@@ -1981,8 +1955,6 @@
           style="margin-right: 6px;"></i> Destination</button>
       <button class="tab-btn" data-tab="institution" onclick="switchTab('institution', this)"><i
           class="fas fa-building-columns" style="margin-right: 6px;"></i> Institution</button>
-      <button class="tab-btn" data-tab="data-ai" onclick="switchTab('data-ai', this)"><i
-          class="fas fa-database" style="margin-right: 6px;"></i> Data &amp; AI</button>
     </div>
 
     <!-- TAB: FLEET OVERVIEW -->
@@ -2457,73 +2429,6 @@
       </div>
     </div>
 
-    <!-- TAB: DATA MANAGEMENT & INSTITUTION AI -->
-    <div id="tab-data-ai" class="tab-content">
-      <div id="data-ai-banner"
-        style="display:none;margin-bottom:16px;padding:12px 16px;border-radius:12px;border:1px solid #bbf7d0;font-size:13px;font-weight:700;"></div>
-
-      <div class="stats-grid" style="margin-bottom:18px;">
-        <div class="stat-card glass card-blue"><div class="stat-icon"><i class="fas fa-route"></i></div><div class="stat-info"><h4>Trips</h4><div class="value" id="dai-trips">-</div></div></div>
-        <div class="stat-card glass card-green"><div class="stat-icon"><i class="fas fa-location-dot"></i></div><div class="stat-info"><h4>GPS History</h4><div class="value" id="dai-gps">-</div></div></div>
-        <div class="stat-card glass card-blue"><div class="stat-icon"><i class="fas fa-chart-line"></i></div><div class="stat-info"><h4>Analytics</h4><div class="value" id="dai-analytics">-</div></div></div>
-        <div class="stat-card glass card-green"><div class="stat-icon"><i class="fas fa-map-signs"></i></div><div class="stat-info"><h4>Routes</h4><div class="value" id="dai-routes">-</div></div></div>
-        <div class="stat-card glass card-blue"><div class="stat-icon"><i class="fas fa-flag-checkered"></i></div><div class="stat-info"><h4>Stop Arrivals</h4><div class="value" id="dai-arrivals">-</div></div></div>
-        <div class="stat-card glass card-green"><div class="stat-icon"><i class="fas fa-broom"></i></div><div class="stat-info"><h4>Deletable GPS</h4><div class="value" id="dai-deletable">-</div></div></div>
-      </div>
-
-      <div class="institution-grid">
-        <div class="inst-card">
-          <h3 style="margin:0 0 6px;font-size:18px;font-weight:800;">Data Management &amp; AI Training Exports</h3>
-          <p style="margin:0 0 14px;font-size:13px;color:var(--text-muted);">Exports contain records belonging strictly to your institution only.</p>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-            <label style="font-size:12px;font-weight:600;">From <input type="date" id="data-ai-date-from" style="margin-left:4px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;"></label>
-            <label style="font-size:12px;font-weight:600;">To <input type="date" id="data-ai-date-to" style="margin-left:4px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;"></label>
-            <button type="button" class="btn-primary" style="height:34px;padding:0 12px;font-size:12px;" onclick="loadDataAiTab()">Refresh</button>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:14px;">
-            <div style="padding:10px;border:1px solid #e2e8f0;border-radius:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:6px;">GPS Tracking History</div><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;margin-right:6px;" onclick="downloadDataset('gps_tracking_history','csv')">CSV</button><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;" onclick="downloadDataset('gps_tracking_history','xlsx')">Excel</button></div>
-            <div style="padding:10px;border:1px solid #e2e8f0;border-radius:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:6px;">Trip History</div><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;margin-right:6px;" onclick="downloadDataset('trips','csv')">CSV</button><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;" onclick="downloadDataset('trips','xlsx')">Excel</button></div>
-            <div style="padding:10px;border:1px solid #e2e8f0;border-radius:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:6px;">Trip Analytics</div><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;margin-right:6px;" onclick="downloadDataset('trip_analytics','csv')">CSV</button><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;" onclick="downloadDataset('trip_analytics','xlsx')">Excel</button></div>
-            <div style="padding:10px;border:1px solid #e2e8f0;border-radius:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:6px;">Route Information</div><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;margin-right:6px;" onclick="downloadDataset('routes','csv')">CSV</button><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;" onclick="downloadDataset('routes','xlsx')">Excel</button></div>
-            <div style="padding:10px;border:1px solid #e2e8f0;border-radius:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:6px;">Route Stops</div><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;margin-right:6px;" onclick="downloadDataset('route_stops','csv')">CSV</button><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;" onclick="downloadDataset('route_stops','xlsx')">Excel</button></div>
-            <div style="padding:10px;border:1px solid #e2e8f0;border-radius:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:6px;">Actual Stop Arrivals</div><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;margin-right:6px;" onclick="downloadDataset('stop_arrivals','csv')">CSV</button><button type="button" class="btn-secondary" style="font-size:11px;padding:5px 10px;" onclick="downloadDataset('stop_arrivals','xlsx')">Excel</button></div>
-          </div>
-          <button type="button" class="btn-primary" style="width:100%;justify-content:center;height:42px;font-size:13px;" onclick="downloadAiDatasetZip()"><i class="fas fa-file-zipper" style="margin-right:8px;"></i>Download Complete AI Training Dataset (ZIP)</button>
-        </div>
-
-        <div class="inst-card">
-          <h3 style="margin:0 0 6px;font-size:18px;font-weight:800;">Institution AI Model Center</h3>
-          <p style="margin:0 0 12px;font-size:13px;color:var(--text-muted);">Isolated per college — never mixes other institutions' training datasets.</p>
-          <div class="inst-kv-list" style="margin-bottom:14px;">
-            <div class="inst-kv-row"><span class="inst-kv-label">Model Status</span><span class="inst-kv-val" id="ai-model-badge">-</span></div>
-            <div class="inst-kv-row"><span class="inst-kv-label">Training Samples</span><span class="inst-kv-val" id="ai-samples-count">-</span></div>
-          </div>
-          <p id="ai-model-note" style="font-size:12px;color:var(--text-muted);margin:0 0 14px;"></p>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-            <button type="button" class="btn-primary" style="height:38px;font-size:12px;" onclick="trainInstitutionAi()"><i class="fas fa-brain" style="margin-right:6px;"></i>Train / Recalibrate Model</button>
-            <button type="button" class="btn-secondary" style="height:38px;font-size:12px;" onclick="generateAiReport()"><i class="fas fa-file-lines" style="margin-right:6px;"></i>Generate Transport Report</button>
-          </div>
-          <pre id="ai-report-output" style="display:none;white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;font-size:12px;font-family:Inter,sans-serif;margin:0;"></pre>
-        </div>
-      </div>
-
-      <div class="inst-card" style="margin-top:18px;border-color:#fecaca;">
-        <h3 style="margin:0 0 6px;font-size:17px;font-weight:800;color:#991b1b;">Safe Historical GPS Cleanup</h3>
-        <p style="margin:0 0 12px;font-size:12px;color:#64748b;">Requires a verified backup export first. Active trips, completed trip summaries, trip analytics, and stop arrivals are always preserved.</p>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;">
-          <input type="text" id="dai-backup-export-id" placeholder="Verified Backup Export ID (auto-filled after download)" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;">
-          <input type="text" id="dai-delete-confirm" placeholder="Type DELETE GPS HISTORY to confirm" style="padding:9px 12px;border:1px solid #fca5a5;border-radius:8px;font-size:12px;">
-          <button type="button" onclick="safeDeleteGpsHistory()" style="background:#dc2626;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:12px;font-weight:700;cursor:pointer;">Delete Eligible Historical GPS</button>
-        </div>
-        <div style="overflow-x:auto;">
-          <table style="width:100%;border-collapse:collapse;">
-            <thead><tr style="background:#f8fafc;text-align:left;font-size:11px;color:#475569;"><th style="padding:8px 12px;">Date</th><th style="padding:8px 12px;">Admin</th><th style="padding:8px 12px;">Removed</th><th style="padding:8px 12px;">Preserved</th></tr></thead>
-            <tbody id="data-ai-deletions-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
   </main>
 
   <!-- MASTER EDIT MODAL -->
@@ -2615,8 +2520,7 @@
   <script src="js/session-protection.js?v=12"></script>
   <script src="js/auth.js?v=13"></script>
   <script src="js/chat.js?v=12"></script>
-  <script src="js/admin-dashboard.js?v=18"></script>
-  <script src="js/admin-data-ai.js?v=2"></script>
+  <script src="js/admin-dashboard.js?v=19"></script>
 
   <script>
     protectRoute('admin');

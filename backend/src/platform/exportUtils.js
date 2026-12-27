@@ -314,12 +314,64 @@ function buildDatasetManifest({ institution, dateFrom, dateTo, datasets, dataset
   };
 }
 
+const ENC_MAGIC = Buffer.from('WIMBENC1', 'ascii'); // 8-byte envelope header
+const ENC_SALT_LEN = 16;
+const ENC_IV_LEN = 12;
+const ENC_TAG_LEN = 16;
+const ENC_MIN_PASSPHRASE_LEN = 12;
+
+/**
+ * Encrypt a buffer using AES-256-GCM + scrypt key derivation.
+ * Envelope format: [WIMBENC1(8)][salt(16)][iv(12)][authTag(16)][ciphertext]
+ */
+function encryptBufferAes256Gcm(plainBuffer, passphrase) {
+  const secret = String(passphrase || '');
+  if (secret.length < ENC_MIN_PASSPHRASE_LEN) {
+    throw new Error(`Encryption passphrase must be at least ${ENC_MIN_PASSPHRASE_LEN} characters.`);
+  }
+  const input = Buffer.isBuffer(plainBuffer) ? plainBuffer : Buffer.from(String(plainBuffer ?? ''), 'utf8');
+  const salt = crypto.randomBytes(ENC_SALT_LEN);
+  const iv = crypto.randomBytes(ENC_IV_LEN);
+  const key = crypto.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([cipher.update(input), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  return Buffer.concat([ENC_MAGIC, salt, iv, authTag, ciphertext]);
+}
+
+/**
+ * Decrypt an AES-256-GCM envelope produced by encryptBufferAes256Gcm.
+ */
+function decryptBufferAes256Gcm(encBuffer, passphrase) {
+  const secret = String(passphrase || '');
+  const buf = Buffer.isBuffer(encBuffer) ? encBuffer : Buffer.from(encBuffer);
+  const headerLen = ENC_MAGIC.length + ENC_SALT_LEN + ENC_IV_LEN + ENC_TAG_LEN;
+  if (buf.length < headerLen || !buf.slice(0, ENC_MAGIC.length).equals(ENC_MAGIC)) {
+    throw new Error('Invalid encrypted archive format.');
+  }
+  let pos = ENC_MAGIC.length;
+  const salt = buf.slice(pos, pos + ENC_SALT_LEN); pos += ENC_SALT_LEN;
+  const iv = buf.slice(pos, pos + ENC_IV_LEN); pos += ENC_IV_LEN;
+  const authTag = buf.slice(pos, pos + ENC_TAG_LEN); pos += ENC_TAG_LEN;
+  const ciphertext = buf.slice(pos);
+
+  const key = crypto.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
 module.exports = {
   DATASET_SCHEMA_VERSION,
+  ENC_MIN_PASSPHRASE_LEN,
   sha256Hex,
   toCsv,
   toXlsxBuffer,
   createZipBuffer,
   parseZipBuffer,
-  buildDatasetManifest
+  buildDatasetManifest,
+  encryptBufferAes256Gcm,
+  decryptBufferAes256Gcm
 };

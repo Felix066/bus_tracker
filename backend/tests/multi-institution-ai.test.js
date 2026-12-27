@@ -13,7 +13,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-multi-inst-ai-jwt-secre
 process.env.NODE_ENV = 'test';
 
 const { app, setSupabaseClient } = require('../server');
-const { parseZipBuffer } = require('../src/platform/exportUtils');
+const { parseZipBuffer, decryptBufferAes256Gcm } = require('../src/platform/exportUtils');
 
 let passed = 0;
 let failed = 0;
@@ -296,11 +296,18 @@ function requestRaw(baseUrl, method, urlPath, body = null, headers = {}) {
   const serverUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    await runTest('AI.1: Migration SQL is additive-only with institution_id, composite FK & strict RLS', async () => {
+    await runTest('AI.1: Migration SQL is additive-only with institution_id, composite FK & Super Admin-only AI RLS', async () => {
       const sql = fs.readFileSync(path.resolve(__dirname, '../../supabase/migrations/20261226_01_multi_institution_ai_platform.sql'), 'utf8');
       for (const tbl of ['routes', 'route_stops', 'gps_tracking_history', 'trip_analytics', 'ai_models', 'ai_predictions', 'data_export_logs', 'data_deletion_logs', 'institution_subscriptions']) {
         assert.ok(sql.includes(`CREATE TABLE IF NOT EXISTS public.${tbl}`), `Missing table ${tbl}`);
       }
+      const aiBlockMatch = sql.match(/v_ai_tables\s+TEXT\[\]\s*:=\s*ARRAY\[([\s\S]*?)\];/);
+      assert.ok(aiBlockMatch, 'Missing v_ai_tables RLS declaration');
+      for (const tbl of ['gps_tracking_history', 'trip_analytics', 'ai_models', 'ai_predictions', 'data_export_logs', 'data_deletion_logs']) {
+        assert.ok(aiBlockMatch[1].includes(`'${tbl}'`), `Table ${tbl} missing from v_ai_tables`);
+      }
+      assert.ok(sql.includes("v_tbl || '_superadmin_only'"), 'Missing _superadmin_only policy template');
+      assert.ok(sql.includes('USING (public.jwt_is_super_admin()) WITH CHECK (public.jwt_is_super_admin())'), 'Missing jwt_is_super_admin() RLS guard');
       assert.ok(sql.includes('FOREIGN KEY (institution_id, route_id) REFERENCES public.routes(institution_id, id)'));
       assert.ok(sql.includes('safe_archive_delete_institution_gps'));
       assert.ok(sql.includes('ENABLE ROW LEVEL SECURITY'));
@@ -330,26 +337,61 @@ function requestRaw(baseUrl, method, urlPath, body = null, headers = {}) {
       assert.strictEqual(crossDel.status, 403);
     });
 
+    await runTest('AI.3: College Admins are strictly blocked from ALL Data & AI endpoints (Super Admin only)', async () => {
+      const blockedChecks = [
+        ['GET', `/api/platform/institutions/${INST_A}/data/summary`],
+        ['GET', `/api/platform/institutions/${INST_A}/data/export-zip`],
+        ['POST', `/api/platform/institutions/${INST_A}/data/gps/delete`],
+        ['POST', `/api/platform/institutions/${INST_A}/ai/train`],
+        ['GET', `/api/platform/institutions/${INST_A}/ai/reports`]
+      ];
+      for (const [method, endpoint] of blockedChecks) {
+        const res = await requestRaw(serverUrl, method, endpoint, method === 'POST' ? {} : null, authA);
+        assert.ok([401, 403].includes(res.status), `College Admin must be blocked on ${method} ${endpoint}, got ${res.status}`);
+      }
+
+      // Old /api/admin/data/* & /api/admin/ai/* routes must no longer exist
+      const oldExport = await requestRaw(serverUrl, 'GET', '/api/admin/data/export-zip', null, authA);
+      const oldTrain = await requestRaw(serverUrl, 'POST', '/api/admin/ai/train', {}, authA);
+      assert.strictEqual(oldExport.status, 404, 'Legacy College Admin export route must be removed');
+      assert.strictEqual(oldTrain.status, 404, 'Legacy College Admin AI train route must be removed');
+    });
+
     let exportLogIdA = null;
     let exportLogIdB = null;
-    await runTest('AI.3: CSV, genuine XLSX, and CRC-verified AI Training ZIP contain strictly single-institution data', async () => {
-      const csvRes = await requestRaw(serverUrl, 'GET', '/api/admin/data/export/stop_arrivals?format=csv', null, authA);
-      assert.strictEqual(csvRes.status, 200);
-      assert.ok(csvRes.text.includes('Main Gate A'));
-      assert.ok(!csvRes.text.includes('Secret Gate B'), 'Must NEVER leak College B rows into College A CSV');
+    const exportPass = 'WimbMandatoryKey!2026';
+    const authSuperEnc = { ...authSuper, 'X-Export-Passphrase': exportPass };
+    await runTest('AI.4: Plaintext exports are blocked; encrypted CSV, XLSX & ZIP stay strictly single-institution', async () => {
+      // Unencrypted or bypass attempt must be strictly rejected
+      const noPassZip = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip`, null, authSuper);
+      assert.strictEqual(noPassZip.status, 400, 'Plaintext ZIP export must be rejected');
+      const bypassZip = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip?encrypted=0`, null, authSuper);
+      assert.strictEqual(bypassZip.status, 400, 'Query param encrypted=0 must NOT bypass mandatory encryption');
+      const noPassCsv = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export/trips?format=csv`, null, authSuper);
+      assert.strictEqual(noPassCsv.status, 400, 'Plaintext CSV export must be rejected');
 
-      const xlsxRes = await requestRaw(serverUrl, 'GET', '/api/admin/data/export/trips?format=xlsx', null, authA);
+      const csvRes = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export/stop_arrivals?format=csv`, null, authSuperEnc);
+      assert.strictEqual(csvRes.status, 200);
+      assert.strictEqual(csvRes.headers['x-export-encrypted'], 'AES-256-GCM');
+      assert.ok((csvRes.headers['content-disposition'] || '').includes('.csv.enc'));
+      const csvPlain = decryptBufferAes256Gcm(csvRes.buffer, exportPass).toString('utf8');
+      assert.ok(csvPlain.includes('Main Gate A'));
+      assert.ok(!csvPlain.includes('Secret Gate B'), 'Must NEVER leak College B rows into College A CSV');
+
+      const xlsxRes = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export/trips?format=xlsx`, null, authSuperEnc);
       assert.strictEqual(xlsxRes.status, 200);
-      const xlsxFiles = parseZipBuffer(xlsxRes.buffer);
+      assert.strictEqual(xlsxRes.headers['x-export-encrypted'], 'AES-256-GCM');
+      const xlsxFiles = parseZipBuffer(decryptBufferAes256Gcm(xlsxRes.buffer, exportPass));
       assert.ok(xlsxFiles['xl/worksheets/sheet1.xml'], 'XLSX must be a valid OOXML workbook');
       assert.ok(xlsxFiles['[Content_Types].xml']);
 
-      const zipA = await requestRaw(serverUrl, 'GET', '/api/admin/data/export-zip', null, authA);
+      const zipA = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip`, null, authSuperEnc);
       assert.strictEqual(zipA.status, 200);
+      assert.strictEqual(zipA.headers['x-export-encrypted'], 'AES-256-GCM');
       exportLogIdA = zipA.headers['x-export-log-id'];
       assert.ok(exportLogIdA, 'ZIP export must return X-Export-Log-Id');
 
-      const entriesA = parseZipBuffer(zipA.buffer);
+      const entriesA = parseZipBuffer(decryptBufferAes256Gcm(zipA.buffer, exportPass));
       for (const fname of ['trips.csv', 'gps_tracking_history.csv', 'trip_analytics.csv', 'routes.csv', 'route_stops.csv', 'stop_arrivals.csv', 'dataset_manifest.json']) {
         assert.ok(entriesA[fname], `Missing ${fname} in AI ZIP`);
       }
@@ -360,28 +402,58 @@ function requestRaw(baseUrl, method, urlPath, body = null, headers = {}) {
       assert.strictEqual(manifestA.number_of_gps_records, 3);
       assert.ok(!entriesA['gps_tracking_history.csv'].toString('utf8').includes(INST_B), 'ZIP must contain zero College B GPS rows');
 
-      const zipB = await requestRaw(serverUrl, 'GET', '/api/admin/data/export-zip', null, authB);
+      const zipB = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_B}/data/export-zip`, null, authSuperEnc);
       assert.strictEqual(zipB.status, 200);
       exportLogIdB = zipB.headers['x-export-log-id'];
     });
 
-    await runTest('AI.4: Safe GPS deletion requires own verified backup + confirmation, skips active trip & preserves summaries', async () => {
+    await runTest('AI.5: AES-256-GCM encrypted AI dataset ZIP rejects weak passphrase, decrypts cleanly & blocks wrong key', async () => {
+      const weak = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip?encrypted=1`, null, {
+        ...authSuper,
+        'X-Export-Passphrase': 'short'
+      });
+      assert.strictEqual(weak.status, 400, 'Passphrase shorter than 12 chars must be rejected');
+
+      const strongPass = 'WimbSuperStrong!2026';
+      const encZip = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/data/export-zip?encrypted=1`, null, {
+        ...authSuper,
+        'X-Export-Passphrase': strongPass
+      });
+      assert.strictEqual(encZip.status, 200);
+      assert.strictEqual(encZip.headers['x-export-encrypted'], 'AES-256-GCM');
+      assert.ok((encZip.headers['content-disposition'] || '').includes('.zip.enc'));
+      assert.strictEqual(encZip.buffer.slice(0, 8).toString('ascii'), 'WIMBENC1');
+
+      // Wrong passphrase must fail GCM authentication tag verification
+      assert.throws(() => decryptBufferAes256Gcm(encZip.buffer, 'WrongPassphrase!2026'));
+
+      // Correct passphrase decrypts to a valid CRC-checked single-institution ZIP
+      const plainZip = decryptBufferAes256Gcm(encZip.buffer, strongPass);
+      const entries = parseZipBuffer(plainZip);
+      const manifest = JSON.parse(entries['dataset_manifest.json'].toString('utf8'));
+      assert.strictEqual(manifest.institution_id, INST_A);
+      assert.strictEqual(manifest.encrypted, true);
+      assert.strictEqual(manifest.encryption_alg, 'AES-256-GCM');
+      assert.ok(!entries['gps_tracking_history.csv'].toString('utf8').includes(INST_B));
+    });
+
+    await runTest('AI.6: Safe GPS deletion (Super Admin only) enforces own backup + confirmation & preserves summaries', async () => {
       // Missing confirmation text -> 400
-      const noConfirm = await requestRaw(serverUrl, 'POST', '/api/admin/data/gps/delete', {
+      const noConfirm = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_A}/data/gps/delete`, {
         export_log_id: exportLogIdA, confirm_text: 'wrong'
-      }, authA);
+      }, authSuper);
       assert.strictEqual(noConfirm.status, 400);
 
-      // Admin A attempting to use College B's backup ID -> 403
-      const crossBackup = await requestRaw(serverUrl, 'POST', '/api/admin/data/gps/delete', {
+      // Using College B's backup ID while deleting College A -> 403
+      const crossBackup = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_A}/data/gps/delete`, {
         export_log_id: exportLogIdB, confirm_text: 'DELETE GPS HISTORY'
-      }, authA);
+      }, authSuper);
       assert.strictEqual(crossBackup.status, 403);
 
       // Valid backup-verified cleanup for College A
-      const okDel = await requestRaw(serverUrl, 'POST', '/api/admin/data/gps/delete', {
+      const okDel = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_A}/data/gps/delete`, {
         export_log_id: exportLogIdA, confirm_text: 'DELETE GPS HISTORY'
-      }, authA);
+      }, authSuper);
       assert.strictEqual(okDel.status, 200);
       assert.strictEqual(okDel.json.deleted_gps_count, 2, 'Only 2 completed-trip GPS rows should be deleted');
       assert.strictEqual(okDel.json.preserved_trips_count, 3, 'All trip summaries must remain preserved');
@@ -393,53 +465,53 @@ function requestRaw(baseUrl, method, urlPath, body = null, headers = {}) {
       assert.ok(db.gps_tracking_history.some((g) => g.institution_id === INST_B));
     });
 
-    await runTest('AI.5: Institution AI training stays isolated (A uses fallback while B trains v1 model)', async () => {
+    await runTest('AI.7: Institution AI training stays isolated (A uses fallback while B trains v1 model)', async () => {
       // Even though B has 25 trips, A only has 2 -> A MUST remain on conventional fallback
-      const trainA = await requestRaw(serverUrl, 'POST', '/api/admin/ai/train', null, authA);
+      const trainA = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_A}/ai/train`, null, authSuper);
       assert.strictEqual(trainA.status, 200);
       assert.strictEqual(trainA.json.model.status, 'fallback_active');
       assert.strictEqual(trainA.json.model.training_samples, 2);
       assert.strictEqual(trainA.json.model.allow_global_sharing, false);
 
-      const etaA = await requestRaw(serverUrl, 'POST', '/api/admin/ai/predict/eta', {
+      const etaA = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_A}/ai/predict/eta`, {
         bus_id: 'Bus-A1', distance_meters: 10000
-      }, authA);
+      }, authSuper);
       assert.strictEqual(etaA.status, 200);
       assert.strictEqual(etaA.json.prediction.method, 'conventional_fallback');
 
       // B has 25 trips -> B trains its OWN isolated model
-      const trainB = await requestRaw(serverUrl, 'POST', '/api/admin/ai/train', null, authB);
+      const trainB = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_B}/ai/train`, null, authSuper);
       assert.strictEqual(trainB.status, 200);
       assert.strictEqual(trainB.json.model.status, 'ready');
       assert.strictEqual(trainB.json.model.training_samples, 25);
       assert.ok(trainB.json.model.model_identifier.includes('COLB001'));
 
-      const etaB = await requestRaw(serverUrl, 'POST', '/api/admin/ai/predict/eta', {
+      const etaB = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_B}/ai/predict/eta`, {
         bus_id: 'Bus-B1', distance_meters: 10000
-      }, authB);
+      }, authSuper);
       assert.strictEqual(etaB.status, 200);
       assert.strictEqual(etaB.json.prediction.method, 'institution_model');
 
       // Delay, stop-arrivals & report work cleanly
-      const delayA = await requestRaw(serverUrl, 'POST', '/api/admin/ai/predict/delay', {
+      const delayA = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_A}/ai/predict/delay`, {
         bus_id: 'Bus-A1', elapsed_minutes: 20, remaining_distance_meters: 12000, scheduled_duration_minutes: 40
-      }, authA);
+      }, authSuper);
       assert.strictEqual(delayA.status, 200);
       assert.strictEqual(delayA.json.prediction.prediction_type, 'delay');
 
-      const stopPredA = await requestRaw(serverUrl, 'POST', '/api/admin/ai/predict/stop-arrivals', {
+      const stopPredA = await requestRaw(serverUrl, 'POST', `/api/platform/institutions/${INST_A}/ai/predict/stop-arrivals`, {
         route_id: routeAId, current_lat: 9.28, current_lng: 76.60
-      }, authA);
+      }, authSuper);
       assert.strictEqual(stopPredA.status, 200);
       assert.strictEqual(stopPredA.json.predictions.length, 1);
 
-      const repA = await requestRaw(serverUrl, 'GET', '/api/admin/ai/reports', null, authA);
+      const repA = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/ai/reports`, null, authSuper);
       assert.strictEqual(repA.status, 200);
       assert.strictEqual(repA.json.report.institution_id, INST_A);
       assert.strictEqual(repA.json.report.total_trips_analyzed, 2);
     });
 
-    await runTest('AI.6: Central Platform Admin usage (no PII), subscriptions & system health work independently', async () => {
+    await runTest('AI.8: Central Platform Admin usage (no PII), subscriptions & system health work independently', async () => {
       // Institution admin must NOT access platform admin endpoints
       const forbidden = await requestRaw(serverUrl, 'GET', `/api/platform/institutions/${INST_A}/usage`, null, authA);
       assert.ok([401, 403].includes(forbidden.status));

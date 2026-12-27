@@ -546,26 +546,40 @@ $$;
 REVOKE ALL ON FUNCTION public.safe_archive_delete_institution_gps(UUID, TEXT, UUID, TIMESTAMPTZ, TIMESTAMPTZ) FROM PUBLIC;
 
 -- 14. Strict Row Level Security (RLS) on all new tables
--- Note: Platform super_admin manages subscriptions/health separately and does NOT get
--- automatic unrestricted SELECT on student/driver personal tables.
+--   - AI datasets, analytics, models, predictions & export/deletion logs are
+--     STRICTLY Super Admin only (not accessible to College Admins directly).
+--   - Operational routes & route_stops stay scoped per institution_id.
 DO $$
 DECLARE
     v_tbl TEXT;
-    v_tenant_tables TEXT[] := ARRAY[
-        'routes', 'route_stops', 'gps_tracking_history', 'trip_analytics',
+    v_ops_tables TEXT[] := ARRAY['routes', 'route_stops'];
+    v_ai_tables TEXT[] := ARRAY[
+        'gps_tracking_history', 'trip_analytics',
         'ai_models', 'ai_predictions', 'data_export_logs', 'data_deletion_logs'
     ];
 BEGIN
-    FOREACH v_tbl IN ARRAY v_tenant_tables LOOP
-        -- Guarantee institution_id exists even if a legacy table was present beforehand
+    FOREACH v_tbl IN ARRAY v_ops_tables LOOP
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = v_tbl AND column_name = 'institution_id') THEN
             EXECUTE format('ALTER TABLE public.%I ADD COLUMN institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE', v_tbl);
         END IF;
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', v_tbl);
         EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', v_tbl || '_tenant_isolation', v_tbl);
         EXECUTE format(
-            'CREATE POLICY %I ON public.%I FOR ALL USING (institution_id IS NOT NULL AND institution_id = public.jwt_institution_id()) WITH CHECK (institution_id IS NOT NULL AND institution_id = public.jwt_institution_id())',
+            'CREATE POLICY %I ON public.%I FOR ALL USING (public.jwt_is_super_admin() OR (institution_id IS NOT NULL AND institution_id = public.jwt_institution_id())) WITH CHECK (public.jwt_is_super_admin() OR (institution_id IS NOT NULL AND institution_id = public.jwt_institution_id()))',
             v_tbl || '_tenant_isolation', v_tbl
+        );
+    END LOOP;
+
+    FOREACH v_tbl IN ARRAY v_ai_tables LOOP
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = v_tbl AND column_name = 'institution_id') THEN
+            EXECUTE format('ALTER TABLE public.%I ADD COLUMN institution_id UUID REFERENCES public.institutions(id) ON DELETE CASCADE', v_tbl);
+        END IF;
+        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', v_tbl);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', v_tbl || '_tenant_isolation', v_tbl);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', v_tbl || '_superadmin_only', v_tbl);
+        EXECUTE format(
+            'CREATE POLICY %I ON public.%I FOR ALL USING (public.jwt_is_super_admin()) WITH CHECK (public.jwt_is_super_admin())',
+            v_tbl || '_superadmin_only', v_tbl
         );
     END LOOP;
 END $$;
